@@ -5,7 +5,7 @@ import numpy as np
 from gwpy.timeseries import TimeSeries
 from scipy.signal import correlate 
 
-from load_data import iter_events, load_event
+from tools import iter_prepared_events
 from tqdm import tqdm 
 from pathlib import Path 
 import argparse 
@@ -83,24 +83,6 @@ def parse_args():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--template-windows', type=Path, required=True)
     return parser.parse_args()
-
-def whiten(data, dt):
-    data = TimeSeries(data, sample_rate = 1/dt) # Needs to be a timeseries to use whiten method 
-    white_data = data.whiten(4, 2, fduration=4, method='median', window='hann')
-    return white_data
-
-def prepare_event(event):
-    channel = event['channels']['calib_highpass']
-    dt = event['channels']['calib']['dt']
-    strain = whiten(channel['values'], dt)
-
-    return {
-        'name': event['name'],
-        'event_gps': event['event_gps'],
-        'strain': np.asarray(strain, dtype=np.float64),
-        'gps': np.asarray(channel['gps'][:len(strain)], dtype=np.float64),
-        'dt': dt,
-    }
 
 def sliding_window(data, signal_duration, segment_length, overlap_length, sample_rate, ):
     
@@ -248,24 +230,27 @@ def main(args):
     template_windows = json.loads(args.template_windows.read_text())
     selected_events = {}
 
-    for event in iter_events(args.templates):
-        if event['name'] not in selected_names:
-            continue
+    for prepared in iter_prepared_events(
+        args.templates,
+        channel_name="calib_highpass",
+        whiten=True,
+        event_names=selected_names,
+    ):
+        selection = template_windows[prepared["name"]]
+        start_s = float(selection["start_s"])
+        end_s = float(selection["end_s"])
 
-        prepared = prepare_event(event)
-        selection = template_windows[event['name']]
-
-        start_s = float(selection['start_s'])
-        end_s = float(selection['end_s'])
-
-        dt = prepared['dt']
+        dt = prepared["dt"]
         segment_size = int(round(0.1 / dt))
+        start_gps = prepared["event_gps"] + start_s
+        end_gps = prepared["event_gps"] + end_s
+        gps_start = prepared["gps"][0]
 
-        start_idx = int(round(8 + start_s / dt))
-        end_idx = int(round(8 + end_s / dt))
+        start_idx = int(round((start_gps - gps_start) / dt))
+        end_idx = int(round((end_gps - gps_start) / dt))
 
-        prepared['strain'] = prepared['strain'][start_idx:end_idx][:segment_size]
-        selected_events[event['name']] = prepared
+        prepared["strain"] = prepared["strain"][start_idx:end_idx][:segment_size]
+        selected_events[prepared["name"]] = prepared
 
     missing_names = selected_names - selected_events.keys()
     if missing_names:
@@ -273,12 +258,12 @@ def main(args):
 
     matches = {}
 
-    # Search every event
-    for event in iter_events(args.data):
-        event_name = event["name"]
-
-        event_data = prepare_event(event)
-
+    for event_data in iter_prepared_events(
+        args.data,
+        channel_name="calib_highpass",
+        whiten=True,
+    ):
+        event_name = event_data["name"]
         best_match = None
         best_correlation = -np.inf
 
@@ -311,108 +296,7 @@ def main(args):
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(results, indent=2))
-    
-'''
-    true_positives = selected_names & events_that_pass
-    false_negatives = selected_names - events_that_pass
-    false_positives = events_that_pass - selected_names
-    true_negatives = all_names - selected_names - events_that_pass
-
-    #print(f'False Positives: {false_positives}') 
-
-    #print(f'False Negatives: {false_negatives}') 
-
-    #print(f'True Positives: {true_positives}')
-
-    confusion = np.array([
-        [len(true_negatives), len(false_positives)],
-        [len(false_negatives), len(true_positives)],
-    ])
-
-    fig, ax = plt.subplots(figsize=(6, 5))
-    image = ax.imshow(confusion, cmap='Blues')
-
-    ax.set_xticks([0, 1])
-    ax.set_xticklabels(['Ignored', 'Found'])
-    ax.set_yticks([0, 1])
-    ax.set_yticklabels(['Noise', 'Glitch'])
-
-    ax.set_xlabel('Classifier result')
-    ax.set_ylabel('Manual classification')
-    ax.set_title(f'Confusion Matrix, correlation threshold = {threshold}')
-
-    for row in range(2):
-        for column in range(2):
-            ax.text(
-                column,
-                row,
-                confusion[row, column],
-                ha='center',
-                va='center',
-                color='white' if confusion[row, column] > confusion.max() / 2 else 'black',
-            )
-
-    fig.colorbar(image, ax=ax, label='Number of events')
-    fig.tight_layout()
-    fig.savefig(plot_path, dpi=150)
-'''
 
 if __name__ == '__main__':
     main(parse_args())
 
-'''
-Simple plot of aligned glitches to look for similar morphology 
-- Find the peak of each event 
-- Take 1/10th of a second around the peak 
-- If negative multiply by -1
-- Plot on top of each other (with thin lines)
-- Average and compute correlations with average to see how much variation there is 
-- Try the same set over O4 data; if it doesn't take very long try with the full original set to see if there's much difference
-
-event_windows = {}
-
-for event_name, event in selected_events.items():
-    strain = np.asarray(event['strain'], dtype=float).copy()
-    dt = event['dt']
-
-    peak_idx = np.argmax(np.abs(strain))
-    interval = int(round(0.1/dt))          #Find number of samples for 0.1s
-
-    if strain[peak_idx] < 0:
-        strain *= -1
-    
-    strain /= np.max(np.abs(strain))
-
-    start_idx = peak_idx - interval
-    end_idx = peak_idx + interval 
-    window = strain[start_idx:end_idx] 
-
-    event_windows[event_name] = window
-
-fig, ax = plt.subplots(figsize=(12,6))
-
-for name, window in event_windows.items():
-    dt = selected_events[name]['dt']
-    time = dt * (np.arange(len(window)) - len(window)//2) 
-
-    ax.plot(time, window, linewidth = 0.5, alpha = 0.8)
-
-# Calculate and plot average 
-window_array = np.stack(list(event_windows.values()))   # Convert to 2D array, rows = events, columns = time samples 
-average_glitch = np.mean(window_array, axis=0) 
-average_time = dt * (np.arange(len(average_glitch)) - len(average_glitch)//2) 
-
-for name, window in event_windows.items():
-    dt = selected_events[name]['dt']
-    correlation = corr(window, average_glitch, dt, restrict_to_trigger=False)
-    peak_correlation = np.max(abs(correlation))
-    print(f'Correlation for {name} : {peak_correlation}')
-
-#ax.plot(average_time, average_glitch, color='black', linewidth=1, label ='average')
-#ax.legend()
-ax.set_xlabel('Time relative to peak (s)')
-ax.set_ylabel('Whitened strain')
-ax.set_title('Aligned Glitches')
-fig.tight_layout()
-plt.savefig('Aligned_Events.png') 
-'''
