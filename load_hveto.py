@@ -10,7 +10,7 @@ import csv
 
 os.environ["NDS2_CLIENT_GAP_HANDLER"] = "STATIC_HANDLER_NEG_INF"
 os.environ["NDS2_CLIENT_ALLOW_DATA_ON_TAPE"] = '1'
-from load_data import grab_main_data
+from tools import load_data
 
 #############################################################
 '''
@@ -87,8 +87,17 @@ def main():
     output_path = Path(args.output) 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    grab_main_data(batch, str(output_path), args.ifo, args.host, args.port)    # Saves a hdf5 file containing the channel data for 16s around each hveto trigger 
-    print(f'Saved {len(batch)} triggers to {args.output}')
+    load_data(
+        gps_times=batch,
+        channel=f"{args.ifo}:SUS-ETMX_L3_MASTER_OUT_UL_DQ",
+        channel_name="calib",
+        output_file=output_path,
+        host=args.host,
+        port=args.port,
+        window_size=16.0,
+        ifo=args.ifo,
+        highpass_hz=25.0,
+    )
 
 if __name__ == '__main__':
     main()
