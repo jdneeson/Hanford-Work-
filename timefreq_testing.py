@@ -1,13 +1,12 @@
 from pathlib import Path
 import json
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 from gwpy.timeseries import TimeSeries
-from scipy.signal import welch
 from tqdm import tqdm
 
+from tools import iter_events, prepare_event
 from xoptimalsnr import xoptimalsnr
 
 
@@ -38,7 +37,6 @@ def safe_filename(name):
 def plot_metric_event(
     event_name,
     event_gps,
-    start_gps,
     waveform_2s,
     gps_2s,
     waveform_window,
@@ -46,8 +44,8 @@ def plot_metric_event(
     fs,
     result,
 ):
-    relative_time = np.asarray(gps_2s) - start_gps
-    window_relative = np.asarray(gps_window) - start_gps
+    relative_time = np.asarray(gps_2s) - event_gps
+    window_relative = np.asarray(gps_window) - event_gps
     waveform_window = np.asarray(waveform_window)
 
     fig, axes = plt.subplots(
@@ -87,18 +85,15 @@ def plot_metric_event(
         label='Characteristic time',
     )
 
-    time_axis.set_xlim(8, 10)
-    time_axis.set_xlabel('Seconds (Trigger at 8s)')
-    time_axis.set_ylabel('Amplitude')
+    time_axis.set_xlim(0, 2)
+    time_axis.set_xlabel('Seconds from trigger')
+    time_axis.set_ylabel('Whitened amplitude')
     time_axis.legend(frameon=False)
     time_axis.grid(alpha=0.25)
 
-    frequencies, spectrum = welch(
-        waveform_window,
-        fs=fs,
-        window='hann',
-        nperseg=min(4096, waveform_window.size),
-        detrend='constant',
+    frequencies, spectrum = (
+        np.asarray(result['frequencies']),
+        np.asarray(result['spectrum']),
     )
 
     band_mask = (
@@ -121,7 +116,7 @@ def plot_metric_event(
 
     spectrum_axis.set_xlim(25, fs / 2)
     spectrum_axis.set_xlabel('Frequency (Hz)')
-    spectrum_axis.set_ylabel('PSD')
+    spectrum_axis.set_ylabel('PSD of whitened strain')
     spectrum_axis.legend(frameon=False)
     spectrum_axis.grid(alpha=0.25)
 
@@ -135,7 +130,6 @@ with open(NAMES_FILE, 'r', encoding='utf-8') as file:
 
 selected_names = set(correlated_glitches['glitch_names'])
 
-# Look up the matched window for each event.
 matches_by_event = {
     match['event_name']: match
     for match in correlated_glitches.get('matches', [])
@@ -143,170 +137,167 @@ matches_by_event = {
 
 processed = 0
 
-with h5py.File(INPUT_FILE, 'r') as archive:
-    events = archive['events']
+events = iter_events(INPUT_FILE, event_names=selected_names)
 
-    names_to_process = sorted(
-        name for name in selected_names
-        if name in events
+for event in tqdm(
+    events,
+    total=len(selected_names),
+    desc='Calculating metrics and plotting',
+    unit='event',
+):
+    event_name = event['name']
+
+    if CHANNEL_NAME not in event['channels']:
+        print(f'Skipping {event_name}: channel {CHANNEL_NAME} is missing')
+        continue
+
+    match = matches_by_event.get(event_name)
+    if match is None:
+        print(f'Skipping {event_name}: no correlation match found')
+        continue
+
+    prepared = prepare_event(
+        event,
+        channel_name=CHANNEL_NAME,
+        whiten=True,
+    )
+    waveform = np.asarray(prepared['strain'], dtype=np.float64)
+    gps = np.asarray(prepared['gps'], dtype=np.float64)
+    event_gps = float(json_value(prepared['event_gps']))
+    dt = float(prepared['dt'])
+    fs = 1.0 / dt
+
+    if not np.isfinite(fs) or fs <= 0:
+        print(f'Skipping {event_name}: invalid sampling rate')
+        continue
+
+    start_idx = int(np.searchsorted(gps, event_gps))
+    end_idx = int(np.searchsorted(gps, event_gps + 2.0))
+
+    waveform_2s = waveform[start_idx:end_idx]
+    gps_2s = gps[start_idx:end_idx]
+
+    if waveform_2s.size < 2:
+        print(f'Skipping {event_name}: too few post-trigger samples')
+        continue
+
+    # These indices must come from correlation results made against this
+    # same prepared (whitened) strain array.
+    matched_window = match['event_window']
+    start = int(matched_window['start'])
+    end = int(matched_window['end'])
+
+    if start < 0 or end > waveform.size or end <= start:
+        print(
+            f'Skipping {event_name}: invalid matched window '
+            f'({start}, {end})'
+        )
+        continue
+
+    waveform_window = waveform[start:end]
+    gps_window = gps[start:end]
+
+    if waveform_window.size < 2:
+        print(f'Skipping {event_name}: matched window is too small')
+        continue
+
+    timeseries = TimeSeries(
+        waveform,
+        t0=float(gps[0]),
+        sample_rate=fs,
+    )
+    psd = timeseries.psd(
+        fftlength=4,
+        overlap=2,
+        method='median',
+        window='hann',
     )
 
-    for event_name in tqdm(
-        names_to_process,
-        desc='Calculating metrics and plotting',
-        unit='event',
-    ):
-        event = events[event_name]
+    metrics = xoptimalsnr(
+        h=waveform_window[:, np.newaxis],
+        t0=0.0,
+        fs=fs,
+        S=psd.value,
+        F0=psd.frequencies.value,
+        dF=None,
+        Fmin=25,
+        Fmax=fs / 2,
+    )
 
-        if CHANNEL_NAME not in event['channels']:
-            print(f'Skipping {event_name}: channel {CHANNEL_NAME} is missing')
-            continue
+    if len(metrics) == 7:
+        (
+            snr,
+            h_rss,
+            h_peak,
+            fchar,
+            bandwidth,
+            tchar,
+            duration,
+        ) = metrics
+    else:
+        (
+            snr,
+            h_rss,
+            h_peak,
+            fchar,
+            bandwidth,
+            tchar,
+            duration,
+            tchar_weighted,
+            duration_weighted,
+            tfbox,
+            h_weighted,
+        ) = metrics
 
-        match = matches_by_event.get(event_name)
-        if match is None:
-            print(f'Skipping {event_name}: no correlation match found')
-            continue
+    result = {
+        'event_name': event_name,
+        'event_gps': event_gps,
+        'template_name': match['template_name'],
+        'correlation': match['correlation'],
+        'matched_window_start': start,
+        'matched_window_end': end,
+        'snr': snr,
+        'h_rss': h_rss,
+        'h_peak': h_peak,
+        'fchar': fchar,
+        'bandwidth': bandwidth,
+        'tchar': tchar,
+        'duration': duration,
+    }
 
-        channel = event['channels'][CHANNEL_NAME]
-        waveform = np.asarray(channel['data'][:], dtype=np.float64)
-        gps = np.asarray(channel['gps'][:], dtype=np.float64)
-
-        event_gps = json_value(event.attrs['event_gps'])
-
-        if waveform.size != gps.size:
-            print(f'Skipping {event_name}: waveform and GPS lengths differ')
-            continue
-
-        if not np.all(np.isfinite(waveform)):
-            print(f'Skipping {event_name}: non-finite waveform values')
-            continue
-
-        dt = np.median(np.diff(gps))
-        fs = 1.0 / dt
-
-        start_idx = int(round(8.0 * fs))
-        end_idx = int(round(10.0 * fs))
-
-        waveform_2s = waveform[start_idx:end_idx]
-        gps_2s = gps[start_idx:end_idx]
-
-        if waveform_2s.size < 2:
-            print(f'Skipping {event_name}: too few post-trigger samples')
-            continue
-
-        # Use the .5-second window saved by the correlation search.
-        matched_window = match['event_window']
-        start = int(matched_window['start'])
-        end = int(matched_window['end'])
-
-        if start < 0 or end > waveform.size or end <= start:
-            print(
-                f'Skipping {event_name}: invalid matched window '
-                f'({start}, {end})'
-            )
-            continue
-
-        waveform_window = waveform[start:end]
-        gps_window = gps[start:end]
-
-        if waveform_window.size < 2:
-            print(f'Skipping {event_name}: matched window is too small')
-            continue
-
-        dt = np.median(np.diff(gps_window))
-        fs = 1.0 / dt
-
-        if not np.isfinite(fs) or fs <= 0:
-            print(f'Skipping {event_name}: invalid sampling rate')
-            continue
-
-        timeseries = TimeSeries(waveform, sample_rate=fs)
-        psd = timeseries.psd(
-            fftlength=4,
-            overlap=2,
-            method='median',
-            window='hann',
+    output_file = METRIC_DIR / f'{safe_filename(event_name)}.json'
+    with output_file.open('w', encoding='utf-8') as file:
+        json.dump(
+            {
+                key: json_value(value)
+                for key, value in result.items()
+            },
+            file,
+            indent=2,
         )
 
-        metrics = xoptimalsnr(
-            h=waveform_window[:, np.newaxis],
-            t0=0.0,
-            fs=fs,
-            S=psd.value,
-            F0=psd.frequencies.value,
-            dF=None,
-            Fmin=25,
-            Fmax=fs / 2,
-        )
+    print(f'Saved metrics: {output_file}')
 
-        if len(metrics) == 7:
-            (
-                snr,
-                h_rss,
-                h_peak,
-                fchar,
-                bandwidth,
-                tchar,
-                duration,
-            ) = metrics
-        else:
-            (
-                snr,
-                h_rss,
-                h_peak,
-                fchar,
-                bandwidth,
-                tchar,
-                duration,
-                tchar_weighted,
-                duration_weighted,
-                tfbox,
-                h_weighted,
-            ) = metrics
+    # Add the PSD arrays for plotting without including them in the JSON file.
+    plot_result = {
+        **result,
+        'frequencies': psd.frequencies.value,
+        'spectrum': psd.value,
+    }
 
-        result = {
-            'event_name': event_name,
-            'event_gps': event_gps,
-            'template_name': match['template_name'],
-            'correlation': match['correlation'],
-            'matched_window_start': start,
-            'matched_window_end': end,
-            'snr': snr,
-            'h_rss': h_rss,
-            'h_peak': h_peak,
-            'fchar': fchar,
-            'bandwidth': bandwidth,
-            'tchar': tchar,
-            'duration': duration,
-        }
+    plot_metric_event(
+        event_name=event_name,
+        event_gps=event_gps,
+        waveform_2s=waveform_2s,
+        gps_2s=gps_2s,
+        waveform_window=waveform_window,
+        gps_window=gps_window,
+        fs=fs,
+        result=plot_result,
+    )
 
-        output_file = METRIC_DIR / f'{safe_filename(event_name)}.json'
-        with output_file.open('w', encoding='utf-8') as file:
-            json.dump(
-                {
-                    key: json_value(value)
-                    for key, value in result.items()
-                },
-                file,
-                indent=2,
-            )
+    processed += 1
+    print(processed)
 
-        print(f'Saved metrics: {output_file}')
-
-        plot_metric_event(
-            event_name=event_name,
-            event_gps=event_gps,
-            start_gps=gps[0],
-            waveform_2s=waveform_2s,
-            gps_2s=gps_2s,
-            waveform_window=waveform_window,
-            gps_window=gps_window,
-            fs=fs,
-            result=result,
-        )
-
-        processed += 1
-        print(processed)
-
-        if processed >= 30:
-            break
+    if processed >= 30:
+        break
