@@ -1,7 +1,7 @@
 executable = /usr/bin/env
 arguments = python correlation_windowed.py \
             --template-data data/O4b_glitches_test.h5 \
-            --data data/correlation_shards/events_$(Process).h5 \
+            --data data/shards/glitches_$(Process).h5 \
             --output corr_results/correlation_windowed_results_$(Process).json \
             --threshold 0.8
 
@@ -9,8 +9,8 @@ initialdir = /home/james.neeson/Hanford-Work-
 
 accounting_group_user = james.neeson
 accounting_group = ligo.dev.o4.burst.allsky.mlyoffline
-request_memory = 64G
-request_disk = 64G
+request_memory = 32G
+request_disk = 32G
 getenv = PATH,DEFAULT_SEGMENT_SERVER,GWDATAFIND_SERVER,NDSSERVER
 
 transfer_executable = false
@@ -18,7 +18,7 @@ should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
 preserve_relative_paths = TRUE
 
-transfer_input_files = tools.py, correlation_windowed.py, data/O4b_glitches_test.h5, data/correlation_shards/events_$(Process).h5
+transfer_input_files = tools.py, correlation_windowed.py, data/O4b_glitches_test.h5, data/shards/glitches_$(Process).h5
 transfer_output_files = corr_results/correlation_windowed_results_$(Process).json
 
 log = condor/logs/corr_windowed_log_$(Process).log
@@ -27,4 +27,4 @@ error = condor/errors/corr_windowed_error_$(Process).err
 
 max_retries = 10
 
-queue 100
+queue 1000
