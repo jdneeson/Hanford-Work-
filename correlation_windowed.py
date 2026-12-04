@@ -7,7 +7,6 @@ import numpy as np
 from tools import iter_events, iter_prepared_events, prepare_event
 
 
-# Preserve the selected event names from the existing script.
 selected_names = {
     "event_1396832853.000000",
     "event_1396943944.000000",
@@ -91,8 +90,8 @@ def corr(
     data2,
     dt,
     restrict_to_trigger=True,
-    segment_length=0.5,
-    overlap_length=0.48,
+    segment_length=0.3,
+    overlap_length=0.28,
 ):
     """Find the strongest correlation between sliding windows of two events."""
     if not np.isfinite(dt) or dt <= 0:
@@ -147,9 +146,7 @@ def corr(
         correlations.shape,
     )
 
-    event_window_start = (
-        restriction_start + int(event_window_index) * step
-    )
+    event_window_start = restriction_start + int(event_window_index) * step
     template_window_start = (
         restriction_start + int(template_window_index) * step
     )
@@ -191,7 +188,7 @@ def main(args=None):
             f"Selected templates not found: {sorted(missing_names)}"
         )
 
-    events_that_pass = set()
+    matches = {}
 
     for raw_event in iter_events(args.data):
         event_name = raw_event["name"]
@@ -201,28 +198,43 @@ def main(args=None):
         if event_data is None:
             event_data = prepare_for_search(raw_event)
 
+        best_match = None
+        best_correlation = -np.inf
+
         for selected_name, selected_event in selected_events.items():
             if event_name == selected_name:
                 continue
 
             if not np.isclose(event_data["dt"], selected_event["dt"]):
                 raise ValueError(
-                    f"Sample-rate mismatch for {event_name} and {selected_name}"
+                    f"Sample-rate mismatch for {event_name} and "
+                    f"{selected_name}"
                 )
 
-            correlation, _window_indices = corr(
+            correlation, window_indices = corr(
                 event_data["strain"],
                 selected_event["strain"],
                 event_data["dt"],
             )
 
-            if correlation >= args.threshold:
-                events_that_pass.add(event_name)
-                break
+            if correlation > best_correlation:
+                best_correlation = correlation
+                best_match = {
+                    "event_name": event_name,
+                    "template_name": selected_name,
+                    "correlation": correlation,
+                    "event_window": window_indices["event_window"],
+                    "template_window": window_indices["template_window"],
+                    "lag": window_indices["lag"],
+                }
+
+        if best_match is not None and best_correlation >= args.threshold:
+            matches[event_name] = best_match
 
     results = {
         "templates": sorted(selected_names),
-        "glitch_names": sorted(events_that_pass),
+        "glitch_names": sorted(matches),
+        "matches": [matches[name] for name in sorted(matches)],
     }
 
     args.output.parent.mkdir(parents=True, exist_ok=True)

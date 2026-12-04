@@ -305,15 +305,28 @@ def _event_files(filename: PathLike) -> List[Path]:
 def iter_events(
     filename: PathLike = DEFAULT_DATA_FILE,
     event_names: Optional[Iterable[str]] = None,
+    start_gps: Optional[float] = None,
+    end_gps: Optional[float] = None,
 ) -> Iterator[dict]:
-    """Read events in one HDF5 file or a directory of HDF5 shards.
+    """Read events from an HDF5 file or shard directory.
 
-    If event_names is provided, only matching event data is read. Duplicate
-    names in multiple files use the first match in sorted file order. Names
-    not found are omitted.
+    Optional GPS bounds filter by each event's stored event_gps, inclusive.
+    Events outside the range are skipped before their waveform arrays are read.
     """
-    remaining = None if event_names is None else set(event_names)
+    if start_gps is not None:
+        start_gps = float(start_gps)
+        if not np.isfinite(start_gps):
+            raise ValueError("start_gps must be finite")
 
+    if end_gps is not None:
+        end_gps = float(end_gps)
+        if not np.isfinite(end_gps):
+            raise ValueError("end_gps must be finite")
+
+    if start_gps is not None and end_gps is not None and start_gps > end_gps:
+        raise ValueError("start_gps must be less than or equal to end_gps")
+
+    remaining = None if event_names is None else set(event_names)
     if remaining is not None and not remaining:
         return
 
@@ -326,13 +339,20 @@ def iter_events(
 
             events = archive["events"]
             for event_name in events:
-                if remaining is None:
-                    if event_name in seen:
-                        continue
-                    seen.add(event_name)
-                else:
-                    if event_name not in remaining:
-                        continue
+                if remaining is not None and event_name not in remaining:
+                    continue
+
+                event_gps = float(events[event_name].attrs["event_gps"])
+                if start_gps is not None and event_gps < start_gps:
+                    continue
+                if end_gps is not None and event_gps > end_gps:
+                    continue
+
+                if event_name in seen:
+                    continue
+                seen.add(event_name)
+
+                if remaining is not None:
                     remaining.remove(event_name)
 
                 yield _read_event(archive, event_name)
@@ -346,14 +366,21 @@ def iter_prepared_events(
     channel_name: str,
     whiten: bool,
     event_names: Optional[Iterable[str]] = None,
+    start_gps: Optional[float] = None,
+    end_gps: Optional[float] = None,
     whitening_fftlength: float = 4,
     whitening_overlap: float = 2,
     whitening_fduration: float = 4,
     whitening_method: str = "median",
     whitening_window: str = "hann",
 ) -> Iterator[dict]:
-    """Read selected events and prepare them consistently for analysis."""
-    for event in iter_events(filename, event_names=event_names):
+    """Read events in a GPS range and prepare them consistently for analysis."""
+    for event in iter_events(
+        filename,
+        event_names=event_names,
+        start_gps=start_gps,
+        end_gps=end_gps,
+    ):
         yield prepare_event(
             event,
             channel_name=channel_name,
