@@ -1,49 +1,142 @@
 import json
+from pathlib import Path
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
-with open('locklosses.json', 'r') as file: 
+from tools import iter_events
+
+
+DATA_PATH = Path("data/O4c_LHO")
+LOCKLOSS_FILE = Path("locklosses.json")
+CORRELATION_FILE = Path("correlation_results_O4c_LHO.json")
+ASSOCIATION_FILE = Path("data/lockloss_associations_O4c_LHO.json")
+PLOT_FILE = Path("plots/lockloss_delays_O4c_LHO.png")
+LOCKLOSS_THRESHOLD_SECONDS = 2.0
+
+
+with LOCKLOSS_FILE.open("r", encoding="utf-8") as file:
     lockloss_data = json.load(file)
 
-lockloss_times = np.array(
-    [event['gps'] for event in lockloss_data['events']], 
+lockloss_times = np.asarray(
+    [event["gps"] for event in lockloss_data["events"]],
     dtype=np.float64,
 )
-
+lockloss_times = lockloss_times[np.isfinite(lockloss_times)]
 lockloss_times.sort()
-print(len(lockloss_times))
 
-with open('correlation_results_O4b.json', 'r') as file:
-    correlated_glitches = json.load(file)
+if lockloss_times.size == 0:
+    raise ValueError(f"No valid lockloss GPS times found in {LOCKLOSS_FILE}")
 
-correlated_glitch_names = set(correlated_glitches['glitch_names']) | set(correlated_glitches['old_glitch_names'])
+with CORRELATION_FILE.open("r", encoding="utf-8") as file:
+    correlations = json.load(file)
 
-with h5py.File('data/O4b_glitches_test.h5', 'r') as archive:
-    selected_events = (
-        archive['events'][name] 
-        for name in correlated_glitch_names 
-        if name in archive['events']
+selected_names = (
+    set(correlations.get("glitch_names", []))
+    | set(correlations.get("old_glitch_names", []))
+)
+if not selected_names:
+    raise ValueError(f"No glitch event names found in {CORRELATION_FILE}")
+
+# Read shard events and retain only their names and GPS times.
+glitches = [
+    (event["name"], float(event["event_gps"]))
+    for event in iter_events(DATA_PATH, event_names=selected_names)
+]
+if not glitches:
+    raise ValueError(
+        f"No selected events from {CORRELATION_FILE} were found "
+        f"in the shards under {DATA_PATH}"
     )
-    glitch_times = np.array(
-        [event.attrs['event_gps'] for event in selected_events],
-        dtype=np.float64,
-    ) 
 
-next_lockloss_indices = np.searchsorted(lockloss_times, glitch_times, side='left') 
-has_next_lockloss = next_lockloss_indices < len(lockloss_times)        # Mask for glitches that occur after the last lockloss
+glitch_times = np.asarray([gps for _, gps in glitches], dtype=np.float64)
+next_indices = np.searchsorted(lockloss_times, glitch_times, side="right")
 
-delay_until_lockloss = np.full(glitch_times.shape, np.nan, dtype=np.float64)  # Initialise array with NaNs so that values without a next_lockloss inherit that value
-delay_until_lockloss[has_next_lockloss] = lockloss_times[next_lockloss_indices[has_next_lockloss]] - glitch_times[has_next_lockloss]
+records = []
+delays_for_plot = []
 
-valid_delays = delay_until_lockloss[np.isfinite(delay_until_lockloss)]
+for (event_name, event_gps), next_index in zip(glitches, next_indices):
+    if next_index < lockloss_times.size:
+        next_lockloss_gps = float(lockloss_times[next_index])
+        delay_seconds = next_lockloss_gps - event_gps
+        associated = delay_seconds < LOCKLOSS_THRESHOLD_SECONDS
+        delays_for_plot.append(delay_seconds)
+    else:
+        next_lockloss_gps = None
+        delay_seconds = None
+        associated = False
 
-bins = np.logspace(np.log10(valid_delays.min()), np.log10(valid_delays.max()), 100)
+    records.append({
+        "event_name": event_name,
+        "event_gps": event_gps,
+        "next_lockloss_gps": next_lockloss_gps,
+        "delay_seconds": delay_seconds,
+        "lockloss_associated": associated,
+    })
 
-plt.hist(valid_delays, bins=bins)
-plt.xscale('log')
-plt.xlabel('Time from glitch to next lock loss [s]')
-plt.ylabel('Number of glitches')
-plt.title('Delay from glitch to next lock loss')
-plt.savefig('lockloss_delays.png')
+records.sort(key=lambda record: (record["event_gps"], record["event_name"]))
+
+associated_count = sum(
+    record["lockloss_associated"] for record in records
+)
+
+output = {
+    "data_path": str(DATA_PATH),
+    "correlation_file": str(CORRELATION_FILE),
+    "lockloss_file": str(LOCKLOSS_FILE),
+    "association_rule": (
+        f"delay_seconds < {LOCKLOSS_THRESHOLD_SECONDS} "
+        "and lockloss occurs strictly after the glitch"
+    ),
+    "lockloss_threshold_seconds": LOCKLOSS_THRESHOLD_SECONDS,
+    "event_count": len(records),
+    "lockloss_associated_count": associated_count,
+    "events": records,
+}
+
+ASSOCIATION_FILE.parent.mkdir(parents=True, exist_ok=True)
+with ASSOCIATION_FILE.open("w", encoding="utf-8") as file:
+    json.dump(output, file, indent=2)
+
+print(
+    f"Associated with lockloss: {associated_count}/{len(records)} events "
+    f"(< {LOCKLOSS_THRESHOLD_SECONDS} s)"
+)
+print(f"Saved associations: {ASSOCIATION_FILE}")
+
+# Plot delays for events that have a subsequent lockloss.
+valid_delays = np.asarray(delays_for_plot, dtype=np.float64)
+valid_delays = valid_delays[np.isfinite(valid_delays) & (valid_delays > 0)]
+
+if valid_delays.size:
+    if np.all(valid_delays == valid_delays[0]):
+        bins = 10
+    else:
+        bins = np.logspace(
+            np.log10(valid_delays.min()),
+            np.log10(valid_delays.max()),
+            100,
+        )
+
+    PLOT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.hist(valid_delays, bins=bins)
+    ax.axvline(
+        LOCKLOSS_THRESHOLD_SECONDS,
+        color="crimson",
+        linestyle="--",
+        label=f"{LOCKLOSS_THRESHOLD_SECONDS:g} s threshold",
+    )
+    ax.set_xscale("log")
+    ax.set_xlabel("Time from glitch to next lockloss [s]")
+    ax.set_ylabel("Number of glitches")
+    ax.set_title(f"Delay from glitch to next lockloss (N = {valid_delays.size})")
+    ax.legend(frameon=False)
+    ax.grid(axis="y", alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(PLOT_FILE, dpi=150)
+    plt.close(fig)
+    print(f"Saved plot: {PLOT_FILE}")
+else:
+    print("No positive delays to plot")

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import h5py
@@ -10,14 +11,13 @@ from tools import iter_events, prepare_event
 from xoptimalsnr import xoptimalsnr
 
 
-INPUT_PATH = "data/O4c_LHO"
-NAMES_FILE = "correlation_results_O4c_LHO.json"
+DATA_PATH = Path("data/O4c_LHO")
+NAMES_FILE = Path("correlation_results_O4c_LHO.json")
+OUTPUT_FILE = Path("data/timefreq_metrics_O4c_LHO.h5")
 CHANNEL_NAME = "calib_highpass"
-PLOT_DIR = Path("plots/timefreq_metrics")
-METRICS_FILE = Path("data/timefreq_metrics_O4c_LHO.h5")
+PLOT_DIR = Path("plots/timefreq_metrics/O4c_LHO")
 
 PLOT_DIR.mkdir(parents=True, exist_ok=True)
-METRICS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 metric_fields = [
     "snr",
@@ -31,21 +31,19 @@ metric_fields = [
     "duration_weighted",
 ]
 
-results = []
+with NAMES_FILE.open("r", encoding="utf-8") as file:
+    correlations = json.load(file)
 
-with open(NAMES_FILE, "r", encoding="utf-8") as file:
-    correlated_glitches = __import__("json").load(file)
-
-selected_names = set(correlated_glitches["glitch_names"])
+selected_names = set(correlations["glitch_names"])
 matches_by_event = {
     match["event_name"]: match
-    for match in correlated_glitches.get("matches", [])
+    for match in correlations.get("matches", [])
 }
 
-events = iter_events(INPUT_PATH, event_names=selected_names)
+results = []
 
 for event in tqdm(
-    events,
+    iter_events(DATA_PATH, event_names=selected_names),
     total=len(selected_names),
     desc="Calculating metrics",
     unit="event",
@@ -61,50 +59,93 @@ for event in tqdm(
         print(f"Skipping {event_name}: no correlation match found")
         continue
 
-    prepared = prepare_event(
+    prepared_white = prepare_event(
         event,
         channel_name=CHANNEL_NAME,
         whiten=True,
     )
-    waveform = np.asarray(prepared["strain"], dtype=np.float64)
-    gps = np.asarray(prepared["gps"], dtype=np.float64)
-    event_gps = float(prepared["event_gps"])
-    fs = 1.0 / float(prepared["dt"])
+    prepared_raw = prepare_event(
+        event,
+        channel_name=CHANNEL_NAME,
+        whiten=False,
+    )
+
+    white = np.asarray(prepared_white["strain"], dtype=np.float64)
+    gps_white = np.asarray(prepared_white["gps"], dtype=np.float64)
+    raw = np.asarray(prepared_raw["strain"], dtype=np.float64)
+    gps_raw = np.asarray(prepared_raw["gps"], dtype=np.float64)
+
+    dt = float(prepared_raw["dt"])
+    fs = 1.0 / dt
 
     if not np.isfinite(fs) or fs <= 0:
         print(f"Skipping {event_name}: invalid sampling rate")
         continue
 
-    # Use the window found by the correlation search, not a window around
-    # the waveform's largest-amplitude sample.
+    if not np.all(np.isfinite(white)) or not np.all(np.isfinite(raw)):
+        print(f"Skipping {event_name}: non-finite waveform values")
+        continue
+
     matched_window = match["event_window"]
     start = int(matched_window["start"])
     end = int(matched_window["end"])
 
-    if start < 0 or end > waveform.size or end <= start:
+    if start < 0 or end > white.size or end <= start:
         print(f"Skipping {event_name}: invalid matched window ({start}, {end})")
         continue
 
-    waveform_window = waveform[start:end]
-    if waveform_window.size < 2:
+    white_window = white[start:end]
+    if white_window.size < 2:
         print(f"Skipping {event_name}: matched window is too small")
         continue
 
-    # Match timefreq_testing.py: estimate the PSD from the full prepared event.
-    timeseries = TimeSeries(
-        waveform,
-        t0=float(gps[0]),
+    # Map the whitened matched-window times onto the raw series. This avoids
+    # assuming whitening preserved the exact array indices.
+    raw_start = int(np.searchsorted(gps_raw, gps_white[start], side="left"))
+    raw_end = int(
+        np.searchsorted(gps_raw, gps_white[end - 1], side="right")
+    )
+
+    if raw_start < 0 or raw_end > raw.size or raw_end <= raw_start:
+        print(f"Skipping {event_name}: matched window is outside raw data")
+        continue
+
+    raw_window = raw[raw_start:raw_end]
+    raw_window_gps = gps_raw[raw_start:raw_end]
+
+    same_grid = (
+        raw_window.size == white_window.size
+        and np.allclose(
+            raw_window_gps,
+            gps_white[start:end],
+            rtol=0,
+            atol=0.1 * dt,
+        )
+    )
+    if not same_grid:
+        print(f"Skipping {event_name}: raw and whitened window grids differ")
+        continue
+
+    if raw.size < int(4 * fs):
+        print(f"Skipping {event_name}: too little data for a 4-second PSD")
+        continue
+
+    # Estimate the PSD from the full, unwhitened event waveform.
+    raw_timeseries = TimeSeries(
+        raw,
+        t0=float(gps_raw[0]),
         sample_rate=fs,
     )
-    psd = timeseries.psd(
+    psd = raw_timeseries.psd(
         fftlength=4,
         overlap=2,
         method="median",
         window="hann",
     )
 
-    metrics = xoptimalsnr(
-        h=waveform_window[:, np.newaxis],
+    # Raw strain + its PSD: physical amplitudes and noise-weighted metrics.
+    raw_metrics = xoptimalsnr(
+        h=raw_window[:, np.newaxis],
         t0=0.0,
         fs=fs,
         S=psd.value,
@@ -114,59 +155,53 @@ for event in tqdm(
         Fmax=fs / 2,
     )
 
-    if len(metrics) == 7:
-        (
-            snr,
-            h_rss,
-            h_peak,
-            fchar,
-            bandwidth,
-            tchar,
-            duration,
-        ) = metrics
-        tchar_weighted = np.nan
-        duration_weighted = np.nan
-    elif len(metrics) == 11:
-        (
-            snr,
-            h_rss,
-            h_peak,
-            fchar,
-            bandwidth,
-            tchar,
-            duration,
-            tchar_weighted,
-            duration_weighted,
-            _tfbox,
-            _h_weighted,
-        ) = metrics
-    else:
-        raise ValueError(f"Unexpected xoptimalsnr result length: {len(metrics)}")
+    # Whitened strain with flat/no PSD weighting: waveform-shape metrics.
+    white_metrics = xoptimalsnr(
+        h=white_window[:, np.newaxis],
+        t0=0.0,
+        fs=fs,
+        S=None,
+        F0=None,
+        dF=None,
+        Fmin=25,
+        Fmax=fs / 2,
+    )
 
     results.append({
         "event_name": event_name,
-        "event_gps": event_gps,
-        "snr": float(snr),
-        "h_rss": float(h_rss),
-        "h_peak": float(h_peak),
-        "fchar": float(fchar),
-        "bandwidth": float(bandwidth),
-        "tchar": float(tchar),
-        "duration": float(duration),
-        "tchar_weighted": float(tchar_weighted),
-        "duration_weighted": float(duration_weighted),
+        "event_gps": float(event["event_gps"]),
+        "snr": raw_metrics[0],
+        "h_rss": raw_metrics[1],
+        "h_peak": raw_metrics[2],
+        "fchar": white_metrics[3],
+        "bandwidth": white_metrics[4],
+        "tchar": white_metrics[5],
+        "duration": white_metrics[6],
+        "tchar_weighted": raw_metrics[7],
+        "duration_weighted": raw_metrics[8],
     })
+
+if not results:
+    raise RuntimeError(
+        "No events produced metrics; output was not written. "
+        "Check the shard directory, channel, correlation JSON, and matched windows."
+    )
 
 print(f"Calculated metrics for {len(results)} events")
 
-# Save all per-event scalar metrics together in the input HDF5 file.
-event_names = np.asarray(
-    [result["event_name"] for result in results],
-    dtype=h5py.string_dtype(encoding="utf-8"),
-)
+# Save all event metrics in one combined file, outside the input shard directory.
+OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-with h5py.File(METRICS_FILE, "w") as archive:
+with h5py.File(OUTPUT_FILE, "w") as archive:
     group = archive.create_group("metrics/xoptimalsnr")
+    group.attrs["snr_source"] = "unwhitened matched window; PSD from full event"
+    group.attrs["h_peak_source"] = "unwhitened matched window"
+    group.attrs["h_rss_source"] = "unwhitened matched window"
+    group.attrs["shape_metrics_source"] = "whitened matched window; flat weighting"
+    group.attrs["weighted_time_metrics_source"] = (
+        "unwhitened matched window and PSD from full event"
+    )
+
     group.create_dataset(
         "event_name",
         data=np.asarray(
@@ -182,12 +217,15 @@ with h5py.File(METRICS_FILE, "w") as archive:
     for field in metric_fields:
         group.create_dataset(
             field,
-            data=np.asarray([result[field] for result in results]),
+            data=np.asarray([result[field] for result in results], dtype=np.float64),
         )
 
-# Plot bulk distributions across the sample, rather than one plot per event.
+# Plot bulk distributions across the sample.
 for field in metric_fields:
-    values = np.asarray([result[field] for result in results], dtype=np.float64)
+    values = np.asarray(
+        [result[field] for result in results],
+        dtype=np.float64,
+    )
     values = values[np.isfinite(values)]
 
     if values.size == 0:

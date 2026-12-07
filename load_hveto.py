@@ -89,7 +89,7 @@ def main():
 
     load_data(
         gps_times=batch,
-        channel=f"{args.ifo}:SUS-ETMX_L3_MASTER_OUT_UL_DQ",
+        channel=f"{args.ifo}:GDS-CALIB_STRAIN",
         channel_name="calib",
         output_file=output_path,
         host=args.host,
