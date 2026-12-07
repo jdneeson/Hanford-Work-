@@ -1,250 +1,235 @@
 from pathlib import Path
-from tqdm import tqdm 
 
 import h5py
-import json 
 import matplotlib.pyplot as plt
 import numpy as np
 from gwpy.timeseries import TimeSeries
+from tqdm import tqdm
 
-from plot_data import plot_events 
-
+from tools import iter_events, prepare_event
 from xoptimalsnr import xoptimalsnr
 
-###########################################################
-# Load data and calculate metrics using xoptimalsnr
-###########################################################
 
-input_file = 'data/O4b_glitches_test.h5'
-channel_name = 'calib' 
+INPUT_PATH = "data/O4c_LHO"
+NAMES_FILE = "correlation_results_O4c_LHO.json"
+CHANNEL_NAME = "calib_highpass"
+PLOT_DIR = Path("plots/timefreq_metrics")
+METRICS_FILE = Path("data/timefreq_metrics_O4c_LHO.h5")
 
-results = [] 
-
-with open('correlation_results_test.json', 'r') as file:
-    correlated_glitches = json.load(file)
-    correlated_glitch_names = set(correlated_glitches['glitch_names']) | set(correlated_glitches['old_glitch_names'])
-
-with h5py.File(input_file, 'r') as archive:
-    events = archive['events']
-
-    selected_names = [
-        name for name in correlated_glitch_names
-        if name in events
-    ]
-
-    selected_events = (
-        (name, archive['events'][name])
-        for name in selected_names
-    )
-
-    for event in selected_events:
-        for event_name, event in tqdm(
-                selected_events,
-                total=len(selected_names),
-                desc='Calculating metrics',
-                unit='event',
-            ):
-            channel = event['channels'][channel_name] 
-
-            waveform = np.asarray(channel['data'][:], dtype=np.float64)
-            gps = np.asarray(channel['gps'][:], dtype=np.float64)
-
-            if waveform.size < 2:
-                print(f'Skipping {event_name}: too few samples')
-                continue
-
-            if not np.all(np.isfinite(waveform)):
-                print(f'Skipping {event_name}: non-finite waveform values')
-                continue
-
-            dt = np.median(np.diff(gps))
-            fs = 1/dt 
-
-            peak_idx = np.argmax(np.abs(waveform))
-
-            half_window = int(round(0.2*fs))
-            start = max(0, peak_idx - int(half_window/2))
-            end = min(waveform.size, peak_idx + half_window)
-
-            waveform_window = waveform[start:end]
-            t0 = (peak_idx - start) / fs 
-
-            timeseries = TimeSeries(
-                waveform, 
-                sample_rate = fs
-            )
-
-            # PSD still calculated from full data, is this correct? 
-            psd = timeseries.psd(
-                fftlength=4,
-                overlap=2,
-                method='median',
-                window='hann',
-            )
-
-            # xoptimalsnr expects shape (samples, polarisations)
-            h = waveform_window[:, np.newaxis]
-
-            metrics = xoptimalsnr(
-                h=h,
-                t0=t0,    # This is relative time for the trigger
-                fs=fs,
-                S=psd.value,
-                F0=psd.frequencies.value,
-                dF=None,
-                Fmin=25,   # Data is highpassed at 25Hz
-                Fmax=fs/2, # Nyquist frequency 
-            )
-
-            (
-                snr,
-                h_rss,
-                h_peak,
-                fchar,
-                bandwidth,
-                tchar,
-                duration,
-                tchar_weighted,
-                duration_weighted,
-                tfbox,       # Currently omitted, not scalar so would need to be stored differently 
-                h_weighted,  # Not stored to keep memory costs low, will need to modify if it would be useful later 
-            ) = metrics
-
-            results.append({
-                'event_name': event_name,
-                'event_gps': event.attrs['event_gps'],
-                'snr': snr,
-                'h_rss': h_rss,
-                'h_peak': h_peak,
-                'fchar': fchar,
-                'bandwidth': bandwidth,
-                'tchar': tchar,
-                'duration': duration,
-                'tchar_weighted': tchar_weighted,
-                'duration_weighted': duration_weighted,
-            })
-
-print(f'Calculated metrics for {len(results)} events')
-
-########################################
-# Save metrics for later use
-########################################
+PLOT_DIR.mkdir(parents=True, exist_ok=True)
+METRICS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 metric_fields = [
-    'event_gps',
-    'snr',
-    'h_rss',
-    'h_peak',
-    'fchar',
-    'bandwidth',
-    'tchar',
-    'duration',
-    'tchar_weighted',
-    'duration_weighted',
+    "snr",
+    "h_rss",
+    "h_peak",
+    "fchar",
+    "bandwidth",
+    "tchar",
+    "duration",
+    "tchar_weighted",
+    "duration_weighted",
 ]
 
-event_names = np.asarray(
-    [result['event_name'] for result in results],
-    dtype=h5py.string_dtype(encoding='utf-8'),
-)
+results = []
 
-metric_arrays = {
-    field: np.asarray(
-        [result[field] for result in results],
-        dtype=np.float64,
-    )
-    for field in metric_fields
+with open(NAMES_FILE, "r", encoding="utf-8") as file:
+    correlated_glitches = __import__("json").load(file)
+
+selected_names = set(correlated_glitches["glitch_names"])
+matches_by_event = {
+    match["event_name"]: match
+    for match in correlated_glitches.get("matches", [])
 }
 
-with h5py.File(input_file, 'r+') as archive:
-    metrics = archive.require_group('metrics')
+events = iter_events(INPUT_PATH, event_names=selected_names)
 
-    if 'xoptimalsnr' in metrics:
-        del metrics['xoptimalsnr']
+for event in tqdm(
+    events,
+    total=len(selected_names),
+    desc="Calculating metrics",
+    unit="event",
+):
+    event_name = event["name"]
 
-    xoptimalsnr_group = metrics.create_group('xoptimalsnr')
+    if CHANNEL_NAME not in event["channels"]:
+        print(f"Skipping {event_name}: channel {CHANNEL_NAME} is missing")
+        continue
 
-    xoptimalsnr_group.create_dataset(
-        'event_name',
-        data=event_names,
+    match = matches_by_event.get(event_name)
+    if match is None:
+        print(f"Skipping {event_name}: no correlation match found")
+        continue
+
+    prepared = prepare_event(
+        event,
+        channel_name=CHANNEL_NAME,
+        whiten=True,
+    )
+    waveform = np.asarray(prepared["strain"], dtype=np.float64)
+    gps = np.asarray(prepared["gps"], dtype=np.float64)
+    event_gps = float(prepared["event_gps"])
+    fs = 1.0 / float(prepared["dt"])
+
+    if not np.isfinite(fs) or fs <= 0:
+        print(f"Skipping {event_name}: invalid sampling rate")
+        continue
+
+    # Use the window found by the correlation search, not a window around
+    # the waveform's largest-amplitude sample.
+    matched_window = match["event_window"]
+    start = int(matched_window["start"])
+    end = int(matched_window["end"])
+
+    if start < 0 or end > waveform.size or end <= start:
+        print(f"Skipping {event_name}: invalid matched window ({start}, {end})")
+        continue
+
+    waveform_window = waveform[start:end]
+    if waveform_window.size < 2:
+        print(f"Skipping {event_name}: matched window is too small")
+        continue
+
+    # Match timefreq_testing.py: estimate the PSD from the full prepared event.
+    timeseries = TimeSeries(
+        waveform,
+        t0=float(gps[0]),
+        sample_rate=fs,
+    )
+    psd = timeseries.psd(
+        fftlength=4,
+        overlap=2,
+        method="median",
+        window="hann",
     )
 
-    for field, values in metric_arrays.items():
-        xoptimalsnr_group.create_dataset(
+    metrics = xoptimalsnr(
+        h=waveform_window[:, np.newaxis],
+        t0=0.0,
+        fs=fs,
+        S=psd.value,
+        F0=psd.frequencies.value,
+        dF=None,
+        Fmin=25,
+        Fmax=fs / 2,
+    )
+
+    if len(metrics) == 7:
+        (
+            snr,
+            h_rss,
+            h_peak,
+            fchar,
+            bandwidth,
+            tchar,
+            duration,
+        ) = metrics
+        tchar_weighted = np.nan
+        duration_weighted = np.nan
+    elif len(metrics) == 11:
+        (
+            snr,
+            h_rss,
+            h_peak,
+            fchar,
+            bandwidth,
+            tchar,
+            duration,
+            tchar_weighted,
+            duration_weighted,
+            _tfbox,
+            _h_weighted,
+        ) = metrics
+    else:
+        raise ValueError(f"Unexpected xoptimalsnr result length: {len(metrics)}")
+
+    results.append({
+        "event_name": event_name,
+        "event_gps": event_gps,
+        "snr": float(snr),
+        "h_rss": float(h_rss),
+        "h_peak": float(h_peak),
+        "fchar": float(fchar),
+        "bandwidth": float(bandwidth),
+        "tchar": float(tchar),
+        "duration": float(duration),
+        "tchar_weighted": float(tchar_weighted),
+        "duration_weighted": float(duration_weighted),
+    })
+
+print(f"Calculated metrics for {len(results)} events")
+
+# Save all per-event scalar metrics together in the input HDF5 file.
+event_names = np.asarray(
+    [result["event_name"] for result in results],
+    dtype=h5py.string_dtype(encoding="utf-8"),
+)
+
+with h5py.File(METRICS_FILE, "w") as archive:
+    group = archive.create_group("metrics/xoptimalsnr")
+    group.create_dataset(
+        "event_name",
+        data=np.asarray(
+            [result["event_name"] for result in results],
+            dtype=h5py.string_dtype(encoding="utf-8"),
+        ),
+    )
+    group.create_dataset(
+        "event_gps",
+        data=np.asarray([result["event_gps"] for result in results]),
+    )
+
+    for field in metric_fields:
+        group.create_dataset(
             field,
-            data=values,
+            data=np.asarray([result[field] for result in results]),
         )
 
-#####################################################################
-# Plot results 
-#####################################################################
+# Plot bulk distributions across the sample, rather than one plot per event.
+for field in metric_fields:
+    values = np.asarray([result[field] for result in results], dtype=np.float64)
+    values = values[np.isfinite(values)]
 
-plot_directory = Path('plots/timefreq_metrics/test')
-plot_directory.mkdir(parents=True, exist_ok=True)
+    if values.size == 0:
+        print(f"Skipping {field}: no finite values")
+        continue
 
-plot_fields = [
-    'snr',
-    'h_rss',
-    'h_peak',
-    'fchar',
-    'bandwidth',
-    'tchar',
-    'duration',
-    'tchar_weighted',
-    'duration_weighted',
-]
+    mean = np.mean(values)
+    std = np.std(values)
 
-with h5py.File(input_file, 'r') as archive:
-    xoptimalsnr_group = archive['metrics/xoptimalsnr']
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.hist(
+        values,
+        bins=100,
+        color="steelblue",
+        alpha=0.75,
+        edgecolor="black",
+        linewidth=0.5,
+    )
+    ax.axvline(
+        mean,
+        color="black",
+        linestyle="--",
+        linewidth=1.5,
+        label=f"mean = {mean:.3g}",
+    )
+    ax.axvspan(
+        mean - std,
+        mean + std,
+        color="black",
+        alpha=0.10,
+        label=f"±1 std = {std:.3g}",
+    )
 
-    for field in plot_fields:
-        values = np.asarray(xoptimalsnr_group[field][:], dtype=np.float64)
-        values = values[np.isfinite(values)]
+    ax.set_xlabel(field)
+    ax.set_ylabel("Number of events")
+    ax.set_title(
+        f"{field} distribution\n"
+        f"mean = {mean:.3g}, std = {std:.3g}, N = {values.size}"
+    )
+    ax.legend(frameon=False)
+    ax.grid(axis="y", alpha=0.25)
 
-        if values.size == 0:
-            print(f'Skipping {field}: no finite values')
-            continue
-
-        mean = np.mean(values)
-        std = np.std(values)
-
-        fig, ax = plt.subplots(figsize=(8, 5))
-
-        ax.hist(
-            values,
-            bins=100,
-            color='steelblue',
-            alpha=0.75,
-            edgecolor='black',
-            linewidth=0.5,
-        )
-
-        ax.axvline(
-            mean,
-            color='black',
-            linestyle='--',
-            linewidth=1.5,
-            label=f'mean = {mean:.3g}',
-        )
-
-        ax.axvspan(
-            mean - std,
-            mean + std,
-            color='black',
-            alpha=0.10,
-            label=f'±1 std = {std:.3g}',
-        )
-
-        ax.set_xlabel(field)
-        ax.set_ylabel('Number of events')
-        ax.set_title(
-            f'{field} distribution\n'
-            f'mean = {mean:.3g}, std = {std:.3g}, '
-            f'N = {values.size}'
-        )
-        ax.legend(frameon=False)
-        ax.grid(axis='y', alpha=0.25)
-
-        fig.tight_layout()
-        fig.savefig(plot_directory / f'{field}.png', dpi=150)
-        plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(PLOT_DIR / f"{field}.png", dpi=150)
+    plt.close(fig)
