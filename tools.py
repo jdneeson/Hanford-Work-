@@ -8,9 +8,32 @@ import numpy as np
 from gwpy.timeseries import TimeSeries, TimeSeriesDict
 from scipy import signal
 
+import logging 
+import random 
+import time 
+
 
 DEFAULT_DATA_FILE = "data/O4b_glitches_test.h5"
 PathLike = Union[str, Path]
+
+logger = logging.getLogger(__name__)
+
+NDS_FETCH_ATTEMPTS = 4  # Includes the first attempt
+
+def is_transient_nds_error(exc):
+    '''diagnose transient nds failures'''
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+
+    message = str(exc).lower()
+    return any(marker in message for marker in (
+        "timed out",
+        "timeout",
+        "read_server_response_wait",
+        "failed to establish a connection",
+        "connection reset",
+        "connection refused",
+    ))
 
 
 def whiten_timeseries(
@@ -203,14 +226,35 @@ def load_data(
         start = event_gps - window_size / 2
         end = event_gps + window_size / 2
 
-        fetched = TimeSeriesDict.get(
-            [channel],
-            start,
-            end,
-            host=host,
-            port=port,
-            pad=pad,
-        )[channel]
+        for attempt in range(1, NDS_FETCH_ATTEMPTS + 1):
+            try:
+                fetched = TimeSeriesDict.get(
+                    [channel],
+                    start,
+                    end,
+                    host=host,
+                    port=port,
+                    pad=pad,
+                )[channel]
+                break
+            except Exception as exc:
+                if (
+                    not is_transient_nds_error(exc)
+                    or attempt == NDS_FETCH_ATTEMPTS
+                ):
+                    raise
+
+                delay = 2 ** attempt + random.uniform(0, 1)
+                logger.warning(
+                    "NDS2 fetch failed for GPS %.3f; retrying in %.1f s "
+                    "(attempt %d/%d): %s",
+                    event_gps,
+                    delay,
+                    attempt,
+                    NDS_FETCH_ATTEMPTS,
+                    exc,
+                )
+                time.sleep(delay)
 
         values = np.asarray(fetched.value)
         gps = np.asarray(fetched.times.value, dtype=np.float64)

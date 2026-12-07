@@ -1,9 +1,9 @@
 executable = /usr/bin/env
 arguments = python load_hveto.py \
-            --input omicron_triggers_O4c_1month.csv \
+            --input omicron_triggers_O4c_LHO.csv \
             --output data/shards/glitches_$(Process).h5 \
             --job-index $(Process) \
-            --num-jobs 100 \
+            --num-jobs 1000 \
             --ifo H1 \
             --host nds-1.dcs.ligo-wa.caltech.edu 
 
@@ -11,15 +11,15 @@ initialdir = /home/james.neeson/Hanford-Work-
 
 accounting_group_user = james.neeson
 accounting_group = ligo.dev.o4.burst.allsky.mlyoffline
-request_memory = 32G
-request_disk = 32G
+request_memory = 16G
+request_disk = 16G
 getenv = PATH,DEFAULT_SEGMENT_SERVER,GWDATAFIND_SERVER,NDSSERVER
 
 transfer_executable = false 
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
 preserve_relative_paths = TRUE
-transfer_input_files = tools.py, load_hveto.py, hveto_triggers.txt, omicron_triggers_O4c_1month.csv
+transfer_input_files = tools.py, load_hveto.py, omicron_triggers_O4c_LHO.csv
 transfer_output_files = data/shards/glitches_$(Process).h5
 
 log = condor/gen_data/logs/logs_$(Process).log
@@ -28,4 +28,4 @@ error = condor/gen_data/errors/errors_$(Process).err
 
 max_retries = 10
 
-queue 100 
+queue 1000 

@@ -1,98 +1,93 @@
 from urllib.parse import urlparse
+
 import numpy as np
+import pandas as pd
 from gwtrigfind import find_trigger_files
 from gwpy.table import EventTable
-import pandas as pd
-import matplotlib
-import matplotlib.pyplot as plt
-
-# event_file = "refined_gps_events.txt"
 
 channel = "H1:GDS-CALIB_STRAIN"
 etg = "Omicron"
 
-# seconds around lock loss to search for triggers
 window_start = 2.0
 window_end = 2.0
-snr_threshold = 50 
+snr_threshold = 50
 
-#with open(event_file, "r", encoding='utf-8') as f:
-#    gps_times = f.read()
-# print(f"Loaded {len(gps_times)} ETM_GLITCH events")
+gps_times = [1422118818, 1447459218]
+start, stop = gps_times[0], gps_times[-1]
 
-# df = pd.read_csv(event_file, sep=r"\s+", dtype={'gps_time': 'Int64'})
+files = find_trigger_files(
+    channel,
+    etg,
+    int(start - window_start),
+    int(stop + window_end),
+)
 
-#first_column = df.iloc[:, 0]
+# Key each trigger by its measured properties so duplicate rows in
+# overlapping files are also written only once.
+unique_results = {}
+seen_paths = set()
 
-first_column = [1422118818, 1447459218]#1424710818]
-
-start = first_column[0]
-stop = first_column[-1]
-step = 1
-
-full_gps_times = list(range(start, stop + step, step))
-
-print(full_gps_times)
-results = []
-
-for i, gps in enumerate(full_gps_times):
-
-    print(f"{i+1}/{len(full_gps_times)} Refined GPS {gps}")
-    
-    try:
-        files = find_trigger_files(channel, etg, int(gps-window_start), int(gps+window_end))
-        #print(files)
-    except Exception as e:
-        print(e)
+for fname in files:
+    path = urlparse(fname).path
+    if path in seen_paths:
         continue
+    seen_paths.add(path)
 
-    for fname in files:
-        path = urlparse(fname).path
-        triggers = EventTable.read(path, path='triggers')
-        nearby = triggers[
-            (triggers["time"] >= gps-window_start) &
-            (triggers["time"] < gps+window_end) & 
-            (triggers["snr"] >= snr_threshold)
-        ]
+    triggers = EventTable.read(path, path="triggers")
+    times = np.asarray(triggers["time"], dtype=float)
+    snrs = np.asarray(triggers["snr"], dtype=float)
 
-        if len(nearby) == 0: 
-            continue
+    rows_by_gps = {}
+    for row_index in np.flatnonzero(snrs >= snr_threshold):
+        trigger_time = times[row_index]
 
-        #best = nearby[np.argmax(nearby["snr"])]
-        # try sorting by proximity
-        dt = np.abs(nearby["time"] - gps)
-        nearby = nearby[np.argsort(dt)]
-        candidates = nearby[:5]
-        best = candidates[np.argmax(candidates["snr"])]
-        #print(best.keys())
+        # Find integer GPS seconds whose windows contain this trigger.
+        first_gps = max(start, int(np.floor(trigger_time - window_end)) + 1)
+        last_gps = min(stop, int(np.floor(trigger_time + window_start)))
 
-        results.append({
-            "gps_time": (f'{gps:.2f}'),
+        for gps in range(first_gps, last_gps + 1):
+            if (trigger_time >= gps - window_start
+                    and trigger_time < gps + window_end):
+                rows_by_gps.setdefault(gps, []).append(row_index)
+
+    for gps, row_indices in rows_by_gps.items():
+        nearby = triggers[row_indices]
+        distances = np.abs(np.asarray(nearby["time"], dtype=float) - gps)
+        candidates = nearby[np.argsort(distances)[:5]]
+        best = candidates[np.argmax(np.asarray(candidates["snr"], dtype=float))]
+
+        key = tuple(float(best[name]) for name in (
+            "time", "frequency", "tstart", "tend",
+            "fstart", "fend", "snr", "q", "amplitude", "phase",
+        ))
+        distance = abs(float(best["time"]) - gps)
+
+        result = {
+            "gps_time": f"{gps:.2f}",
             "trigger_time": int(best["time"]),
             "frequency": float(best["frequency"]),
-            "tstart": best['tstart'],
-            "tend": best['tend'],
-            "fstart": best['fstart'],
-            "fend": best['fend'],
+            "tstart": best["tstart"],
+            "tend": best["tend"],
+            "fstart": best["fstart"],
+            "fend": best["fend"],
             "snr": float(best["snr"]),
             "q": float(best["q"]),
             "amplitude": float(best["amplitude"]),
-            "phase":  float(best["phase"]),
-            })
+            "phase": float(best["phase"]),
+        }
 
-        #plot = triggers.scatter("time", "frequency", color="snr")
-        #ax = plot.gca()
-        #ax.set_xlim(int(gps-window_start), int(gps+window_end))
-        #ax.set_yscale('log')
-        #ax.set_ylim(10, 2000)
-        #ax.set_ylabel('Frequency [Hz]')
-        #plot.colorbar(cmap='YlGnBu', clim=[3, 100], label='Signal-to-noise ratio (SNR)')
-        #plot.show()
-        #plot.savefig('./time_vs_freq.png')
-        #plot.close()
+        previous = unique_results.get(key)
+        if previous is None or (distance, gps) < previous["_rank"]:
+            result["_rank"] = (distance, gps)
+            unique_results[key] = result
+
+results = [
+    {key: value for key, value in row.items() if key != "_rank"}
+    for row in unique_results.values()
+]
+results.sort(key=lambda row: (row["gps_time"], row["trigger_time"]))
 
 df = pd.DataFrame(results)
-print(f"Found {len(df)} Omicron triggers")
-
-df.to_csv("ETM_GLITCH_omicron_triggers_sel.csv", index=False,)
+print(f"Found {len(df)} unique selected Omicron triggers")
+df.to_csv("omicron_triggers_O4c_LHO.csv", index=False)
 print(df.head())

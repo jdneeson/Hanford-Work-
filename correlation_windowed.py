@@ -65,6 +65,8 @@ def sliding_window(data, segment_length, overlap_length, sample_rate):
     if overlap_length < 0 or overlap_length >= segment_length:
         raise ValueError("overlap must be >= 0 and less than segment_length")
 
+    #could potentially add Hann windowing or similar here, not sure if necessary because I'm not doing frequency domain? 
+
     segment_size = int(round(segment_length * sample_rate))
     overlap_size = int(round(overlap_length * sample_rate))
     step = segment_size - overlap_size
@@ -90,8 +92,8 @@ def corr(
     data2,
     dt,
     restrict_to_trigger=True,
-    segment_length=0.3,
-    overlap_length=0.28,
+    segment_length=0.2,
+    overlap_length=0.18,
 ):
     """Find the strongest correlation between sliding windows of two events."""
     if not np.isfinite(dt) or dt <= 0:
