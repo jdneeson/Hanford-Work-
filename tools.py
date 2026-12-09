@@ -494,3 +494,39 @@ def select_event_names(
         mask &= values <= maximum
 
     return {name for name, keep in zip(names, mask) if keep}
+
+def select_lockloss_event_names(
+    association_file: PathLike,
+    *,
+    within_seconds: Optional[float] = None,
+) -> set[str]:
+    """Return event names associated with a subsequent lockloss.
+
+    If within_seconds is given, select events with a positive delay strictly
+    less than that threshold. Otherwise, use each record's saved
+    ``lockloss_associated`` flag.
+    """
+    if within_seconds is not None and (
+        not np.isfinite(within_seconds) or within_seconds <= 0
+    ):
+        raise ValueError("within_seconds must be positive and finite")
+
+    with Path(association_file).open(encoding="utf-8") as file:
+        data = json.load(file)
+
+    selected = set()
+    for row in data["events"]:
+        if within_seconds is None:
+            associated = row["lockloss_associated"]
+        else:
+            delay = row.get("delay_seconds")
+            associated = (
+                delay is not None
+                and np.isfinite(delay)
+                and 0 < delay < within_seconds
+            )
+
+        if associated:
+            selected.add(row["event_name"])
+
+    return selected
