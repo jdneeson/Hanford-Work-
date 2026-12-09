@@ -12,7 +12,7 @@ window_start = 2.0
 window_end = 2.0
 snr_threshold = 50
 
-gps_times = [1422118818, 1447459218]
+gps_times =  [1396742418, 1422057618] #O4c [1422118818, 1447459218]
 start, stop = gps_times[0], gps_times[-1]
 
 files = find_trigger_files(
@@ -89,5 +89,5 @@ results.sort(key=lambda row: (row["gps_time"], row["trigger_time"]))
 
 df = pd.DataFrame(results)
 print(f"Found {len(df)} unique selected Omicron triggers")
-df.to_csv("omicron_triggers_O4c_LHO.csv", index=False)
+df.to_csv("omicron_triggers_O4b_LHO.csv", index=False)
 print(df.head())

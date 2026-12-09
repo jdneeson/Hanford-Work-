@@ -10,8 +10,8 @@ from tools import iter_events, prepare_event
 from xoptimalsnr import xoptimalsnr
 
 
-INPUT_FILE = 'data/O4b_glitches_test.h5'
-NAMES_FILE = 'correlation_results_O4b.json'
+INPUT_FILE = 'data/O4c_LHO'
+NAMES_FILE = 'correlation_results_O4c_LHO.json'
 CHANNEL_NAME = 'calib_highpass'
 METRIC_DIR = Path('metric_results')
 PLOT_DIR = Path('metric_plots')

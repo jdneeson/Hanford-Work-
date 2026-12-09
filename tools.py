@@ -457,3 +457,40 @@ def get_event_names(
 ) -> List[str]:
     """Return sorted unique event names from an HDF5 file or shard directory."""
     return sorted({event["name"] for event in iter_events(filename)})
+
+def select_event_names(
+    metrics_file: PathLike,
+    *,
+    metric: str,
+    minimum: Optional[float] = None,
+    maximum: Optional[float] = None,
+) -> set[str]:
+    """Return event names whose finite metric values lie within inclusive bounds."""
+    if minimum is None and maximum is None:
+        raise ValueError("Specify at least one of minimum or maximum")
+    if minimum is not None and maximum is not None and minimum > maximum:
+        raise ValueError("minimum must be less than or equal to maximum")
+
+    with h5py.File(metrics_file, "r") as archive:
+        group = archive["metrics/xoptimalsnr"]
+        if metric not in group:
+            raise KeyError(f"Metric {metric!r} not found in {metrics_file}")
+
+        raw_names = group["event_name"][:]
+        values = np.asarray(group[metric][:], dtype=np.float64)
+
+    if len(raw_names) != len(values):
+        raise ValueError("event_name and metric datasets have different lengths")
+
+    names = [
+        name.decode("utf-8") if isinstance(name, bytes) else str(name)
+        for name in raw_names
+    ]
+
+    mask = np.isfinite(values)
+    if minimum is not None:
+        mask &= values >= minimum
+    if maximum is not None:
+        mask &= values <= maximum
+
+    return {name for name, keep in zip(names, mask) if keep}

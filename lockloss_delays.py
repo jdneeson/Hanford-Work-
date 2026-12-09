@@ -7,11 +7,11 @@ import numpy as np
 from tools import iter_events
 
 
-DATA_PATH = Path("data/O4c_LHO")
-LOCKLOSS_FILE = Path("locklosses.json")
-CORRELATION_FILE = Path("correlation_results_O4c_LHO.json")
-ASSOCIATION_FILE = Path("data/lockloss_associations_O4c_LHO.json")
-PLOT_FILE = Path("plots/lockloss_delays_O4c_LHO.png")
+DATA_PATH = Path("data/O4b_LHO")
+LOCKLOSS_FILE = Path("locklosses_O4b_LHO.json")
+CORRELATION_FILE = Path("correlation_results_O4b_LHO.json")
+ASSOCIATION_FILE = Path("data/lockloss_associations_O4b_LHO.json")
+PLOT_FILE = Path("plots/lockloss_delays_O4b_LHO.png")
 LOCKLOSS_THRESHOLD_SECONDS = 2.0
 
 

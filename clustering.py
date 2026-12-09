@@ -6,7 +6,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from gwpy.timeseries import TimeSeries
+from tools import iter_events, prepare_event
 from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
@@ -14,27 +14,16 @@ from sklearn.metrics import adjusted_rand_score, silhouette_score
 from scipy.signal import correlate 
 
 
-RESULTS_FILE = Path("correlation_results_O4b.json")
-DATA_FILE = Path("data/O4b_glitches_test.h5")
+RESULTS_FILE = Path("correlation_results_O4c_LHO.json")
+DATA_PATH = Path("data/O4c_LHO")
+CHANNEL_NAME = "calib_highpass"
 OUTPUT_DIR = Path("clustering_output")
 
 N_PCA_COMPONENTS = 10
-PCA_COMPONENT_OPTIONS = [5,10,20,30]
-K_OPTIONS = [7]                   # 5 is the best match currently
+PCA_COMPONENT_OPTIONS = [20]
+K_OPTIONS = [7]              # 5 is the best match by stability, but 7 reflects reality more imo  
 N_BOOTSTRAPS = 20
 BOOTSTRAP_FRACTION = 0.8
-
-
-def whiten(data, dt):
-    series = TimeSeries(data, sample_rate=1.0 / dt)
-    whitened = series.whiten(
-        4,
-        2,
-        fduration=4,
-        method="median",
-        window="hann",
-    )
-    return np.asarray(whitened, dtype=float)
 
 
 def align_by_peak(waveform):
@@ -83,57 +72,43 @@ waveforms = []
 event_names = []
 dt_values = []
 
-with h5py.File(DATA_FILE, "r") as archive:
-    event_group = archive["events"]
+for event in iter_events(DATA_PATH, event_names=names):
+    name = event["name"]
 
-    for name in sorted(names):
-        if name not in event_group:
-            continue
+    prepared = prepare_event(
+        event,
+        channel_name=CHANNEL_NAME,
+        whiten=True,
+    )
 
-        event = event_group[name]
-        channel = event["channels"]
+    whitened = np.asarray(prepared["strain"], dtype=float)
+    whitened_gps = np.asarray(prepared["gps"], dtype=float)
+    dt = float(prepared["dt"])
+    event_gps = float(prepared["event_gps"])
 
-        dt = float(channel["calib"].attrs["dt"])
+    start = int(np.searchsorted(whitened_gps, event_gps))
+    end = int(np.searchsorted(whitened_gps, event_gps + 2.0))
+    waveform = whitened[start:end]
 
-        values = np.asarray(
-            channel["calib_highpass"]["data"][:],
-            dtype=float,
-        )
-        gps = np.asarray(
-            channel["calib_highpass"]["gps"][:],
-            dtype=float,
-        )
-        event_gps = float(event.attrs["event_gps"])
+    if waveform.size == 0:
+        continue
 
-        whitened = whiten(values, dt)
-        whitened_gps = gps[:len(whitened)]
+    # Remove baseline offset.
+    waveform = waveform - np.median(waveform)
 
-        start = int(np.searchsorted(whitened_gps, event_gps))
-        end = int(
-            np.searchsorted(whitened_gps, event_gps + 2.0)
-        )
+    # Normalize each waveform independently.
+    amplitude = np.max(np.abs(waveform))
+    if amplitude == 0:
+        continue
 
-        waveform = whitened[start:end]
+    waveform = waveform / amplitude
 
-        if len(waveform) == 0:
-            continue
+    # Roll the absolute peak to the centre of the waveform.
+    waveform = align_by_peak(waveform)
 
-        # Remove baseline offset.
-        waveform = waveform - np.median(waveform)
-
-        # Normalize each waveform independently.
-        amplitude = np.max(np.abs(waveform))
-        if amplitude == 0:
-            continue
-
-        waveform = waveform / amplitude
-
-        # Roll the absolute peak to the centre of the waveform.
-        waveform = align_by_peak(waveform)
-
-        waveforms.append(waveform)
-        event_names.append(name)
-        dt_values.append(dt)
+    waveforms.append(waveform)
+    event_names.append(name)
+    dt_values.append(dt)
 
 
 if not waveforms:
@@ -430,6 +405,51 @@ print(
     f"({waveform_plot.stat().st_size} bytes)"
 )
 
+# Plot the median FFT magnitude across individual waveforms in each cluster.
+frequencies = np.fft.rfftfreq(length, d=dt)
+fig, ax = plt.subplots(figsize=(10, 6))
+
+for cluster in range(best_k):
+    members = X[labels == cluster]
+    if len(members) == 0:
+        continue
+
+    spectra = np.abs(np.fft.rfft(members, axis=1)) / length
+
+    # Convert the two-sided FFT magnitude to a one-sided amplitude spectrum.
+    if length % 2 == 0:
+        spectra[:, 1:-1] *= 2
+    else:
+        spectra[:, 1:] *= 2
+
+    median_spectrum = np.median(spectra, axis=0)
+    lower, upper = np.percentile(spectra, [16, 84], axis=0)
+
+    # Exclude DC for the logarithmic frequency axis; clip zeros for log amplitude.
+    freq = frequencies[1:]
+    floor = np.finfo(float).tiny
+    median_spectrum = np.maximum(median_spectrum[1:], floor)
+    lower = np.maximum(lower[1:], floor)
+    upper = np.maximum(upper[1:], floor)
+
+    ax.loglog(freq, median_spectrum, label=f"Cluster {cluster}")
+    ax.fill_between(freq, lower, upper, alpha=0.12)
+
+ax.set_xlabel("Frequency [Hz]")
+ax.set_ylabel("FFT amplitude [normalized]")
+ax.set_title("Median FFT magnitude of cluster waveforms")
+ax.grid(True, which="both", alpha=0.25)
+ax.legend(frameon=False)
+fig.tight_layout()
+
+fft_plot = OUTPUT_DIR / "cluster_median_member_ffts.png"
+fig.savefig(fft_plot, dpi=150, bbox_inches="tight")
+plt.close(fig)
+
+print(f"Saved {fft_plot.resolve()}")
+
+
+# Visualise PCA clustering in the first two dimensions 
 n_visual_components = min(2, coordinates.shape[1])
 
 visual_pca = PCA(
@@ -473,7 +493,7 @@ print(
 )
 
 ########################################################################################
-
+'''
 def max_normalized_correlation(waveform, template):
     denominator = np.linalg.norm(waveform) * np.linalg.norm(template)
     if denominator == 0:
@@ -523,3 +543,51 @@ correlation_plot = OUTPUT_DIR / "template_correlations.png"
 fig.savefig(correlation_plot, dpi=150, bbox_inches="tight")
 plt.close(fig)
 print(f"Saved {correlation_plot.resolve()}")
+'''
+###############################################################################
+'''
+# FFTs of the cluster median waveforms.
+# X contains aligned, individually normalized waveforms, so these show
+# relative spectral shape rather than calibrated physical amplitude.
+fig, ax = plt.subplots(figsize=(10, 6))
+
+frequencies = np.fft.rfftfreq(length, d=dt)
+
+for cluster in range(best_k):
+    members = X[labels == cluster]
+    if len(members) == 0:
+        continue
+
+    median_waveform = np.median(members, axis=0)
+    amplitude = np.abs(np.fft.rfft(median_waveform)) / length
+
+    # Convert the two-sided FFT amplitude to a one-sided amplitude spectrum.
+    if length % 2 == 0:
+        amplitude[1:-1] *= 2
+    else:
+        amplitude[1:] *= 2
+
+    # Omit DC on the log-frequency plot.
+    ax.loglog(
+        frequencies[1:],
+        amplitude[1:],
+        label=f"Cluster {cluster}",
+    )
+
+ax.set_xlabel("Frequency [Hz]")
+ax.set_ylabel("FFT amplitude [normalized]")
+ax.set_title("Cluster median waveform FFTs")
+ax.set_xlim(left=frequencies[1])
+ax.grid(True, which="both", alpha=0.25)
+ax.legend(frameon=False)
+fig.tight_layout()
+
+fft_plot = OUTPUT_DIR / "cluster_median_ffts.png"
+fig.savefig(fft_plot, dpi=150, bbox_inches="tight")
+plt.close(fig)
+
+print(
+    f"Saved {fft_plot.resolve()} "
+    f"({fft_plot.stat().st_size} bytes)"
+)
+'''

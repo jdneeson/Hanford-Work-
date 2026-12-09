@@ -1,6 +1,6 @@
 executable = /usr/bin/env
 arguments = python load_hveto.py \
-            --input omicron_triggers_O4c_LHO.csv \
+            --input omicron_triggers_O4b_LHO.csv \
             --output data/shards/glitches_$(Process).h5 \
             --job-index $(Process) \
             --num-jobs 1000 \
@@ -19,7 +19,7 @@ transfer_executable = false
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
 preserve_relative_paths = TRUE
-transfer_input_files = tools.py, load_hveto.py, omicron_triggers_O4c_LHO.csv
+transfer_input_files = tools.py, load_hveto.py, omicron_triggers_O4b_LHO.csv
 transfer_output_files = data/shards/glitches_$(Process).h5
 
 log = condor/gen_data/logs/logs_$(Process).log
