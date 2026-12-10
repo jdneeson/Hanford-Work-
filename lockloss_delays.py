@@ -26,8 +26,8 @@ run = RunConfig.from_name(args.run)
 DATA_PATH = run.data_path
 LOCKLOSS_FILE = run.lockloss_file
 CORRELATION_FILE = run.correlation_file
-ASSOCIATION_FILE = run.output_dir / f"lockloss_associations_{run.name}.json"
-PLOT_FILE = run.output_dir / f"lockloss_delays_{run.name}.png"
+ASSOCIATION_FILE = run.output_dir / f"lockloss_associations.json"
+PLOT_FILE = run.output_dir / f"lockloss_delays.png"
 
 LOCKLOSS_THRESHOLD_SECONDS = 2.0
 

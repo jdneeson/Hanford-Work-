@@ -8,7 +8,6 @@ class RunConfig:
     data_path: Path
     correlation_file: Path
     lockloss_file: Path
-    metrics_file: Path
     output_dir: Path
 
     @classmethod
@@ -20,5 +19,6 @@ class RunConfig:
             name=name,
             data_path=root / "data" / name,
             correlation_file=root / f"correlation_results_{name}.json",
+            lockloss_file=root / f"locklosses_{name}.json",
             output_dir=root / "results" / name,
         )

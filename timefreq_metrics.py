@@ -29,7 +29,7 @@ run = RunConfig.from_name(args.run)
 
 DATA_PATH = run.data_path
 NAMES_FILE = run.correlation_file
-OUTPUT_FILE = run.output_dir / f"timefreq_metrics_{run_name}.h5"
+OUTPUT_FILE = run.output_dir / f"timefreq_metrics.h5"
 PLOT_DIR = run.output_dir / "plots" / "timefreq_metrics"
 
 run.output_dir.mkdir(parents=True, exist_ok=True)

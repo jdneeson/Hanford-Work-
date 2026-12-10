@@ -34,7 +34,7 @@ run = RunConfig.from_name(args.run)
 RESULTS_FILE = run.correlation_file
 DATA_PATH = run.data_path
 CHANNEL_NAME = "calib_highpass"
-OUTPUT_DIR = run.output_dir / f"clustering_{run_name}"
+OUTPUT_DIR = run.output_dir / f"clustering"
 
 N_PCA_COMPONENTS = 10
 PCA_COMPONENT_OPTIONS = [20]
