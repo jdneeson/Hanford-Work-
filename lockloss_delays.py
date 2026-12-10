@@ -1,17 +1,34 @@
 import json
+import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 
 from tools import iter_events
+from run_config import RunConfig 
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Calculate and plot delays from glitches to lockloss."
+    )
+    parser.add_argument(
+        "--run",
+        default="O4b_LHO",
+        help="Run identifier, for example O4c_LHO",
+    )
+    return parser.parse_args()
 
 
-DATA_PATH = Path("data/O4b_LHO")
-LOCKLOSS_FILE = Path("locklosses_O4b_LHO.json")
-CORRELATION_FILE = Path("correlation_results_O4b_LHO.json")
-ASSOCIATION_FILE = Path("data/lockloss_associations_O4b_LHO.json")
-PLOT_FILE = Path("plots/lockloss_delays_O4b_LHO.png")
+args = parse_args()
+run = RunConfig.from_name(args.run)
+
+DATA_PATH = run.data_path
+LOCKLOSS_FILE = run.lockloss_file
+CORRELATION_FILE = run.correlation_file
+ASSOCIATION_FILE = run.output_dir / f"lockloss_associations_{run.name}.json"
+PLOT_FILE = run.output_dir / f"lockloss_delays_{run.name}.png"
+
 LOCKLOSS_THRESHOLD_SECONDS = 2.0
 
 

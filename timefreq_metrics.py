@@ -1,4 +1,5 @@
 import json
+import argparse 
 from pathlib import Path
 
 import h5py
@@ -9,15 +10,32 @@ from tqdm import tqdm
 
 from tools import iter_events, prepare_event
 from xoptimalsnr import xoptimalsnr
+from run_config import RunConfig 
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Calculate time-frequency metrics for a run."
+    )
+    parser.add_argument(
+        "--run",
+        default="O4c_LHO",
+        help="Run identifier, for example O4c_LHO",
+    )
+    return parser.parse_args()
 
 
-DATA_PATH = Path("data/O4c_LHO")
-NAMES_FILE = Path("correlation_results_O4c_LHO.json")
-OUTPUT_FILE = Path("data/timefreq_metrics_O4c_LHO.h5")
-CHANNEL_NAME = "calib_highpass"
-PLOT_DIR = Path("plots/timefreq_metrics/O4c_LHO")
+args = parse_args()
+run = RunConfig.from_name(args.run)
 
+DATA_PATH = run.data_path
+NAMES_FILE = run.correlation_file
+OUTPUT_FILE = run.output_dir / f"timefreq_metrics_{run_name}.h5"
+PLOT_DIR = run.output_dir / "plots" / "timefreq_metrics"
+
+run.output_dir.mkdir(parents=True, exist_ok=True)
 PLOT_DIR.mkdir(parents=True, exist_ok=True)
+
+CHANNEL_NAME = "calib_highpass"
 
 metric_fields = [
     "snr",

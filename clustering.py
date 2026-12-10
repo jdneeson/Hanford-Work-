@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import argparse 
 
 import h5py
 import matplotlib
@@ -12,12 +13,28 @@ from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score, silhouette_score
 from scipy.signal import correlate 
+from run_config import RunConfig 
 
 
-RESULTS_FILE = Path("correlation_results_O4c_LHO.json")
-DATA_PATH = Path("data/O4c_LHO")
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Cluster glitch waveforms for an observing run."
+    )
+    parser.add_argument(
+        "--run",
+        default="O4c_LHO",
+        help="Run identifier, for example O4c_LHO",
+    )
+    return parser.parse_args()
+
+
+args = parse_args()
+run = RunConfig.from_name(args.run)
+
+RESULTS_FILE = run.correlation_file
+DATA_PATH = run.data_path
 CHANNEL_NAME = "calib_highpass"
-OUTPUT_DIR = Path("clustering_output")
+OUTPUT_DIR = run.output_dir / f"clustering_{run_name}"
 
 N_PCA_COMPONENTS = 10
 PCA_COMPONENT_OPTIONS = [20]

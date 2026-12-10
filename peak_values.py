@@ -1,3 +1,4 @@
+import argparse 
 import json
 from pathlib import Path
 
@@ -5,11 +6,27 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from tools import iter_events
+from run_config import RunConfig 
 
 
-DATA_PATH = Path("data/O4b_LHO")  # Directory containing glitches_*.h5
-RESULTS_FILE = Path("correlation_results_O4b_LHO.json")
-OUTPUT_FILE = Path("glitch_amplitudes_O4b.png")
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Plot peak amplitudes for correlated events."
+    )
+    parser.add_argument(
+        "--run",
+        default="O4b_LHO",
+        help="Run identifier, for example O4c_LHO",
+    )
+    return parser.parse_args()
+
+
+args = parse_args()
+run = RunConfig.from_name(args.run)
+
+DATA_PATH = run.data_path
+RESULTS_FILE = run.correlation_file
+OUTPUT_FILE = run.output_dir / "glitch_amplitudes.png"
 CHANNEL_NAME = "calib"
 
 

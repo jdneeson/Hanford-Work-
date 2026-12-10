@@ -1,17 +1,34 @@
+import argparse 
 import json
 import math
 from pathlib import Path
 
 from tools import iter_events
+from run_config import RunConfig 
 
 
-DATA_PATH = Path("data/O4c_LHO")
-CORRELATION_FILE = Path("correlation_results_O4c_LHO.json")
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Compare correlated events with Hveto triggers."
+    )
+    parser.add_argument(
+        "--run",
+        default="O4c_LHO",
+        help="Run identifier, for example O4c_LHO",
+    )
+    return parser.parse_args()
+
+
+args = parse_args()
+run = RunConfig.from_name(args.run)
+
+DATA_PATH = run.data_path
+CORRELATION_FILE = run.correlation_file
+
 HVETO_FILES = [
     Path("hveto_REFL_A_LF_OUT.txt"),
     Path("hveto_DHARD_Y_OUT.txt"),
 ]
-
 
 def load_hveto_names(filename):
     names = set()
