@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from tools import iter_events, iter_prepared_events, prepare_event
+from run_config import RunConfig 
 
 
 selected_names = {
@@ -26,21 +27,12 @@ selected_names = {
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Search an HDF5 shard using sliding-window correlation."
+        description="Search an HDF5 shard using sliding-window cross-correlation."
     )
-    parser.add_argument(
-        "--template-data",
-        type=Path,
-        required=True,
-        help="HDF5 file or shard directory containing full template events",
-    )
-    parser.add_argument(
-        "--data",
-        type=Path,
-        required=True,
-        help="HDF5 file or shard to search",
-    )
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--run", default="O4c_LHO")
+    parser.add_argument("--template-data", type=Path, required=True)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--threshold", type=float, default=0.8)
     return parser.parse_args()
 
@@ -171,8 +163,6 @@ def corr(
 def main(args=None):
     if args is None:
         args = parse_args()
-    if not np.isfinite(args.threshold):
-        raise ValueError("threshold must be finite")
 
     selected_events = {
         event["name"]: event
