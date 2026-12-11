@@ -1,19 +1,35 @@
+import argparse 
 from urllib.parse import urlparse
 
 import numpy as np
 import pandas as pd
 from gwtrigfind import find_trigger_files
 from gwpy.table import EventTable
+from run_config import RunConfig
 
-channel = "H1:GDS-CALIB_STRAIN"
 etg = "Omicron"
 
 window_start = 2.0
 window_end = 2.0
 snr_threshold = 50
 
-gps_times =  [1396742418, 1422057618] #O4c [1422118818, 1447459218]
-start, stop = gps_times[0], gps_times[-1]
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Fetch Omicron triggers for an observing run."
+    )
+    parser.add_argument(
+        "--run",
+        default="O4c_LHO",
+        help="Run identifier, for example O4c_LHO",
+    )
+    return parser.parse_args()
+
+
+args = parse_args()
+run = RunConfig.from_name(args.run)
+
+channel = f"{run.ifo}:GDS-CALIB_STRAIN"
+start, stop = run.gps_interval()
 
 files = find_trigger_files(
     channel,
@@ -89,5 +105,7 @@ results.sort(key=lambda row: (row["gps_time"], row["trigger_time"]))
 
 df = pd.DataFrame(results)
 print(f"Found {len(df)} unique selected Omicron triggers")
-df.to_csv("omicron_triggers_O4b_LHO.csv", index=False)
+run.omicron_file.parent.mkdir(parents=True, exist_ok=True)
+df.to_csv(run.omicron_file, index=False)
+print(f"Saved Omicron triggers: {run.omicron_file}")
 print(df.head())
