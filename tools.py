@@ -7,6 +7,7 @@ import h5py
 import numpy as np
 from gwpy.timeseries import TimeSeries, TimeSeriesDict
 from scipy import signal
+import json 
 
 import logging 
 import random 
@@ -435,6 +436,43 @@ def iter_prepared_events(
             whitening_method=whitening_method,
             whitening_window=whitening_window,
         )
+
+def iter_event_metadata(
+    filename: PathLike,
+    *,
+    event_names: Optional[Iterable[str]] = None,
+    start_gps: Optional[float] = None,
+    end_gps: Optional[float] = None,
+) -> Iterator[dict]:
+    """Yield event names and GPS times from an HDF5 file or shard directory."""
+    remaining = None if event_names is None else set(event_names)
+    seen = set()
+
+    for path in _event_files(filename):
+        with h5py.File(path, "r") as archive:
+            if "events" not in archive:
+                continue
+
+            for name, event in archive["events"].items():
+                if remaining is not None and name not in remaining:
+                    continue
+
+                event_gps = float(event.attrs["event_gps"])
+                if start_gps is not None and event_gps < start_gps:
+                    continue
+                if end_gps is not None and event_gps > end_gps:
+                    continue
+                if name in seen:
+                    continue
+
+                seen.add(name)
+                if remaining is not None:
+                    remaining.remove(name)
+
+                yield {"name": name, "event_gps": event_gps}
+
+        if remaining is not None and not remaining:
+            break
 
 
 def load_event(
