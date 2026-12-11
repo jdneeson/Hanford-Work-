@@ -163,6 +163,8 @@ def corr(
 def main(args=None):
     if args is None:
         args = parse_args()
+    
+    run = RunConfig.from_name(args.run)
 
     selected_events = {
         event["name"]: event

@@ -1,9 +1,11 @@
+RUN = O4c_LHO 
+
 executable = /usr/bin/env
 arguments = python correlation.py \
             --template-data data/O4b_glitches_test.h5 \
-            --data data/O4b_LHO/glitches_$(Process).h5 \
-            --output corr_results/correlation_results_$(Process).json \
-            --threshold 0.70
+            --data data/$(RUN)/glitches_$(Process).h5 \
+            --output results/$(RUN)/correlation_parts/correlation_$(Process).json \
+            --threshold 0.8
 
 initialdir = /home/james.neeson/Hanford-Work-
 
@@ -18,8 +20,8 @@ should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
 preserve_relative_paths = TRUE
 
-transfer_input_files = tools.py, correlation.py, data/O4b_glitches_test.h5, data/O4b_LHO/glitches_$(Process).h5
-transfer_output_files = corr_results/correlation_results_$(Process).json
+transfer_input_files = tools.py, run_config.py, correlation.py, data/O4b_glitches_test.h5, data/$(RUN)/glitches_$(Process).h5
+transfer_output_files = results/$(RUN)/correlation_parts/correlation_$(Process).json
 
 log = condor/logs/corr_log_$(Process).log
 output = condor/outputs/corr_output_$(Process).out
