@@ -2,6 +2,7 @@ RUN = O4c_LHO
 
 executable = /usr/bin/env
 arguments = python correlation.py \
+            --run $(RUN) \
             --template-data data/O4b_glitches_test.h5 \
             --data data/$(RUN)/glitches_$(Process).h5 \
             --output results/$(RUN)/correlation_parts/correlation_$(Process).json \
