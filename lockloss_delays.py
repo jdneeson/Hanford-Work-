@@ -14,7 +14,7 @@ def parse_args():
     )
     parser.add_argument(
         "--run",
-        default="O4b_LHO",
+        default="O4c_LHO",
         help="Run identifier, for example O4c_LHO",
     )
     return parser.parse_args()

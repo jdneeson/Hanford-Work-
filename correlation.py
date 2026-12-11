@@ -31,8 +31,8 @@ def parse_args():
     )
     parser.add_argument("--run", default="O4c_LHO")
     parser.add_argument("--template-data", type=Path, required=True)
-    parser.add_argument("--data", type=Path)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--threshold", type=float, default=0.8)
     return parser.parse_args()
 

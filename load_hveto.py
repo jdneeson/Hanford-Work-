@@ -87,7 +87,7 @@ def main():
 
     input_path = args.input or run.omicron_file
     output_path = args.output or (
-        run.data_path / f"glitches_{args.job_index:04d}.h5"
+        run.data_path / f"glitches_{args.job_index}.h5"
     )
 
     batch = select_batch(
