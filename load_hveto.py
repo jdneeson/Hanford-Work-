@@ -4,6 +4,7 @@ data around each trigger file into a hdf5 file
 '''
 
 import os
+import h5py 
 from pathlib import Path
 import argparse 
 import csv 
@@ -11,6 +12,7 @@ import csv
 os.environ["NDS2_CLIENT_GAP_HANDLER"] = "STATIC_HANDLER_NEG_INF"
 os.environ["NDS2_CLIENT_ALLOW_DATA_ON_TAPE"] = '1'
 from tools import load_data
+from run_config import RunConfig 
 
 #############################################################
 '''
@@ -25,13 +27,13 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description='load strain data around Hveto triggers'
     )
-    parser.add_argument('--input', required=True, help='Trigger text file')
-    parser.add_argument('--output', required=True, help='Output hdf5 file')
-    parser.add_argument('--job-index', type=int, required=True)
-    parser.add_argument('--num-jobs', type=int, required=True)
-    parser.add_argument('--ifo', choices=['H1','L1'], required=True)
-    parser.add_argument('--host', required=True)
-    parser.add_argument('--port', type=int, default=31200)
+    parser.add_argument("--run", default="O4c_LHO")
+    parser.add_argument("--input", type=Path, help="Override the run's Omicron CSV")
+    parser.add_argument("--output", type=Path, help="Override this job's shard path")
+    parser.add_argument("--job-index", type=int, required=True)
+    parser.add_argument("--num-jobs", type=int, required=True)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--port", type=int, default=31200)
 
     args = parser.parse_args() 
 
@@ -81,21 +83,37 @@ def main():
     os.environ["NDS2_CLIENT_GAP_HANDLER"] = "STATIC_HANDLER_NEG_INF"
     os.environ["NDS2_CLIENT_ALLOW_DATA_ON_TAPE"] = "1"
 
-    hveto_triggers = load_hveto(args.input)
-    batch = select_batch(hveto_triggers, args.job_index, args.num_jobs)
+    run = RunConfig.from_name(args.run)
 
-    output_path = Path(args.output) 
+    input_path = args.input or run.omicron_file
+    output_path = args.output or (
+        run.data_path / f"glitches_{args.job_index:04d}.h5"
+    )
+
+    batch = select_batch(
+        load_hveto(input_path),
+        args.job_index,
+        args.num_jobs,
+    )
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Ensure even an empty batch produces a shard for HTCondor to transfer.
+    if not batch:
+        with h5py.File(output_path, "w") as archive:
+            archive.create_group("events")
+        print(f"Job {args.job_index}: no triggers; created empty shard {output_path}")
+        return
 
     load_data(
         gps_times=batch,
-        channel=f"{args.ifo}:GDS-CALIB_STRAIN",
+        channel=f"{run.ifo}:GDS-CALIB_STRAIN",
         channel_name="calib",
         output_file=output_path,
         host=args.host,
         port=args.port,
         window_size=16.0,
-        ifo=args.ifo,
+        ifo=run.ifo,
         highpass_hz=25.0,
     )
 

@@ -1,11 +1,13 @@
+RUN = O4c_LHO
+NUM_JOBS = 1000
+HOST = nds-1.dcs.ligo-wa.caltech.edu
+
 executable = /usr/bin/env
 arguments = python load_hveto.py \
-            --input omicron_triggers_O4b_LHO.csv \
-            --output data/shards/glitches_$(Process).h5 \
+            --run $(RUN) \
             --job-index $(Process) \
-            --num-jobs 1000 \
-            --ifo H1 \
-            --host nds-1.dcs.ligo-wa.caltech.edu 
+            --num-jobs $(NUM_JOBS) \
+            --host $(HOST)
 
 initialdir = /home/james.neeson/Hanford-Work-
 
@@ -15,12 +17,13 @@ request_memory = 16G
 request_disk = 16G
 getenv = PATH,DEFAULT_SEGMENT_SERVER,GWDATAFIND_SERVER,NDSSERVER
 
-transfer_executable = false 
+transfer_executable = false
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
 preserve_relative_paths = TRUE
-transfer_input_files = tools.py, load_hveto.py, omicron_triggers_O4b_LHO.csv
-transfer_output_files = data/shards/glitches_$(Process).h5
+
+transfer_input_files = tools.py, run_config.py, load_hveto.py, results/$(RUN)/omicron_triggers.csv
+transfer_output_files = data/$(RUN)/glitches_$(Process).h5
 
 log = condor/gen_data/logs/logs_$(Process).log
 output = condor/gen_data/outputs/outputs_$(Process).out
@@ -28,4 +31,4 @@ error = condor/gen_data/errors/errors_$(Process).err
 
 max_retries = 10
 
-queue 1000 
+queue $(NUM_JOBS)
