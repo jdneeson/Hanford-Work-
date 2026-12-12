@@ -1,3 +1,4 @@
+import argparse 
 import json
 from pathlib import Path
 
@@ -5,11 +6,40 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from tools import iter_events, prepare_event
+from run_config import RunConfig 
+from selection import EventSelection
 
 
-DATA_PATH = Path("data/O4b_LHO")
-RESULTS_FILE = Path("correlation_results_O4b_LHO.json")
-OUTPUT_FILE = Path("glitch_amplitudes_O4b_hp.png")
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Plot matched-window peak amplitudes for a run."
+    )
+    parser.add_argument("--run", default="O4b_LHO")
+    parser.add_argument(
+        "--selection",
+        type=Path,
+        help="Selection manifest; omit to use all correlated events",
+    )
+    return parser.parse_args()
+
+
+args = parse_args()
+run = RunConfig.from_name(args.run)
+
+DATA_PATH = run.data_path
+RESULTS_FILE = run.correlation_file
+
+if args.selection is None:
+    OUTPUT_DIR = run.output_dir / "hpeak"
+else:
+    OUTPUT_DIR = (
+        run.output_dir
+        / "selections"
+        / args.selection.stem
+        / "hpeak"
+    )
+
+OUTPUT_FILE = OUTPUT_DIR / "glitch_amplitudes.png"
 
 SEARCH_CHANNEL = "calib_highpass"
 PEAK_CHANNEL = "calib"  # Change to "calib_highpass" to compare
@@ -18,7 +48,7 @@ PEAK_CHANNEL = "calib"  # Change to "calib_highpass" to compare
 with RESULTS_FILE.open(encoding="utf-8") as file:
     correlations = json.load(file)
 
-selected_names = (
+correlation_names = (
     set(correlations.get("glitch_names", []))
     | set(correlations.get("old_glitch_names", []))
 )
@@ -27,8 +57,17 @@ matches_by_event = {
     for match in correlations.get("matches", [])
 }
 
+if args.selection is None:
+    selected_names = correlation_names
+else:
+    selection = EventSelection.load(
+        args.selection,
+        expected_run=run.name,
+    )
+    selected_names = set(selection.event_names) & correlation_names
+
 if not selected_names:
-    raise ValueError(f"No event names found in {RESULTS_FILE}")
+    raise ValueError(f"No correlated event names selected for {run.name}")
 
 peak_values = []
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tools import iter_events
 from run_config import RunConfig 
+from selection import EventSelection
 
 
 def parse_args():
@@ -15,6 +16,11 @@ def parse_args():
         "--run",
         default="O4c_LHO",
         help="Run identifier, for example O4c_LHO",
+    )
+    parser.add_argument(
+        "--selection",
+        type=Path,
+        help="Selection manifest; omit to use all correlated events",
     )
     return parser.parse_args()
 
@@ -56,10 +62,17 @@ def load_hveto_names(filename):
     return names
 
 
-with CORRELATION_FILE.open(encoding="utf-8") as file:
-    correlation_data = json.load(file)
+if args.selection is None:
+    with CORRELATION_FILE.open(encoding="utf-8") as file:
+        correlation_data = json.load(file)
 
-search_names = set(correlation_data["glitch_names"])
+    search_names = set(correlation_data["glitch_names"])
+else:
+    selection = EventSelection.load(
+        args.selection,
+        expected_run=run.name,
+    )
+    search_names = set(selection.event_names)
 
 # iter_events accepts a directory and reads events from its *.h5 shards.
 shard_names = {

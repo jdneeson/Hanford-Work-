@@ -14,7 +14,7 @@ from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score, silhouette_score
 from scipy.signal import correlate 
 from run_config import RunConfig 
-
+from selection import EventSelection 
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -25,6 +25,11 @@ def parse_args():
         default="O4c_LHO",
         help="Run identifier, for example O4c_LHO",
     )
+    parser.add_argument(
+        '--selection',
+        type=Path,
+        help='Subset of events, if ignored uses whole observing run'
+    )
     return parser.parse_args()
 
 
@@ -34,7 +39,20 @@ run = RunConfig.from_name(args.run)
 RESULTS_FILE = run.correlation_file
 DATA_PATH = run.data_path
 CHANNEL_NAME = "calib_highpass"
-OUTPUT_DIR = run.output_dir / f"clustering"
+if args.selection is None:
+    OUTPUT_DIR = run.output_dir / "clustering"
+else:
+    selection = EventSelection.load(
+        args.selection,
+        expected_run=run.name,
+    )
+    names = set(selection.event_names)
+    OUTPUT_DIR = (
+        run.output_dir
+        / "selections"
+        / args.selection.stem
+        / "clustering"
+    )
 
 N_PCA_COMPONENTS = 10
 PCA_COMPONENT_OPTIONS = [20]
@@ -78,12 +96,14 @@ def match_cluster_labels(reference_labels, candidate_labels):
     return mapping[candidate_labels]
 
 
-with RESULTS_FILE.open() as file:
-    correlated_glitches = json.load(file)
+if args.selection is None:
+    with RESULTS_FILE.open(encoding="utf-8") as file:
+        correlated_glitches = json.load(file)
 
+    names = set(correlated_glitches["glitch_names"])
 
-names = set(correlated_glitches["glitch_names"])
-names |= set(correlated_glitches.get("old_glitch_names", []))
+if not names:
+    raise ValueError("No events selected for clustering")
 
 waveforms = []
 event_names = []

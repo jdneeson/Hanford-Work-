@@ -11,6 +11,7 @@ from tqdm import tqdm
 from tools import iter_events, prepare_event
 from xoptimalsnr import xoptimalsnr
 from run_config import RunConfig 
+from selection import EventSelection 
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -21,6 +22,11 @@ def parse_args():
         default="O4c_LHO",
         help="Run identifier, for example O4c_LHO",
     )
+    parser.add_argument(
+        "--selection",
+        type=Path,
+        help="Selection manifest; omit to process all correlated events",
+    )
     return parser.parse_args()
 
 
@@ -29,10 +35,20 @@ run = RunConfig.from_name(args.run)
 
 DATA_PATH = run.data_path
 NAMES_FILE = run.correlation_file
-OUTPUT_FILE = run.output_dir / f"timefreq_metrics.h5"
-PLOT_DIR = run.output_dir / "plots" / "timefreq_metrics"
 
-run.output_dir.mkdir(parents=True, exist_ok=True)
+if args.selection is None:
+    OUTPUT_DIR = run.output_dir
+else:
+    OUTPUT_DIR = (
+        run.output_dir
+        / "selections"
+        / args.selection.stem
+    )
+
+OUTPUT_FILE = OUTPUT_DIR / "timefreq_metrics.h5"
+PLOT_DIR = OUTPUT_DIR / "plots" / "timefreq_metrics"
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 PLOT_DIR.mkdir(parents=True, exist_ok=True)
 
 CHANNEL_NAME = "calib_highpass"
@@ -52,11 +68,33 @@ metric_fields = [
 with NAMES_FILE.open("r", encoding="utf-8") as file:
     correlations = json.load(file)
 
-selected_names = set(correlations["glitch_names"])
+correlation_names = set(correlations["glitch_names"])
 matches_by_event = {
     match["event_name"]: match
     for match in correlations.get("matches", [])
 }
+
+if args.selection is None:
+    selected_names = correlation_names
+else:
+    selection = EventSelection.load(
+        args.selection,
+        expected_run=run.name,
+    )
+    selected_names = set(selection.event_names)
+
+    missing_matches = selected_names - matches_by_event.keys()
+    if missing_matches:
+        raise ValueError(
+            f"{len(missing_matches)} selected events have no correlation "
+            "match/window; time-frequency metrics require those windows. "
+            f"Examples: {sorted(missing_matches)[:5]}"
+        )
+
+    selected_names &= correlation_names
+
+if not selected_names:
+    raise ValueError(f"No correlated events selected for {run.name}")
 
 results = []
 

@@ -7,6 +7,7 @@ import numpy as np
 
 from tools import iter_events
 from run_config import RunConfig 
+from selection import EventSelection 
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -17,6 +18,11 @@ def parse_args():
         default="O4c_LHO",
         help="Run identifier, for example O4c_LHO",
     )
+    parser.add_argument(
+        "--selection",
+        type=Path,
+        help="Selection manifest; omit to process all correlated events",
+    )
     return parser.parse_args()
 
 
@@ -26,11 +32,22 @@ run = RunConfig.from_name(args.run)
 DATA_PATH = run.data_path
 LOCKLOSS_FILE = run.lockloss_file
 CORRELATION_FILE = run.correlation_file
-ASSOCIATION_FILE = run.output_dir / f"lockloss_associations.json"
-PLOT_FILE = run.output_dir / f"lockloss_delays.png"
+
+if args.selection is None:
+    OUTPUT_DIR = run.output_dir
+else:
+    OUTPUT_DIR = (
+        run.output_dir
+        / "selections"
+        / args.selection.stem
+        / "lockloss_delays"
+    )
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+ASSOCIATION_FILE = OUTPUT_DIR / "lockloss_associations.json"
+PLOT_FILE = OUTPUT_DIR / "lockloss_delays.png"
 
 LOCKLOSS_THRESHOLD_SECONDS = 2.0
-
 
 with LOCKLOSS_FILE.open("r", encoding="utf-8") as file:
     lockloss_data = json.load(file)
@@ -48,12 +65,21 @@ if lockloss_times.size == 0:
 with CORRELATION_FILE.open("r", encoding="utf-8") as file:
     correlations = json.load(file)
 
-selected_names = (
+correlation_names = (
     set(correlations.get("glitch_names", []))
-    | set(correlations.get("old_glitch_names", []))
 )
+
+if args.selection is None:
+    selected_names = correlation_names
+else:
+    selection = EventSelection.load(
+        args.selection,
+        expected_run=run.name,
+    )
+    selected_names = set(selection.event_names) & correlation_names
+
 if not selected_names:
-    raise ValueError(f"No glitch event names found in {CORRELATION_FILE}")
+    raise ValueError(f"No correlated event names selected for {run.name}")
 
 # Read shard events and retain only their names and GPS times.
 glitches = [
